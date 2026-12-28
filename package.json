@@ -1,0 +1,1 @@
+{"description":"全球股市涨跌幅 — global stock index daily moves (Stooq data, zero dependencies)","engines":{"node":">=18"},"main":"server.js","name":"global-markets","private":true,"scripts":{"start":"node server.js","test":"node test.js"},"version":"1.0.0"}

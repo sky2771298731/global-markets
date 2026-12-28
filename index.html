@@ -1,0 +1,363 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>全球股市涨跌幅 · Global Markets</title>
+<meta name="description" content="全球主要股指最新价与涨跌幅，数据来自 Stooq / Yahoo Finance 日线。">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#f7f2e7;
+    --paper-2:#fbf8f1;
+    --ink:#1c1917;
+    --ink-2:#5c564c;
+    --ink-3:#8a8274;
+    --hairline:#ddd3c0;
+    --hairline-2:#e8e0cf;
+    --accent:#9a3b26;
+    --up:#b42318;        /* 涨红（中国习惯） */
+    --up-bg:#f9e8e4;
+    --down:#177245;      /* 跌绿 */
+    --down-bg:#e4f0e8;
+    --flat:#6b655a;
+    --flat-bg:#efe9db;
+    --serif:"Instrument Serif","Songti SC","STSong",Georgia,serif;
+    --sans:"Geist",-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;
+    --mono:"Geist Mono",ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    font-size:15px;
+    line-height:1.55;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:1120px;margin:0 auto;padding:48px 24px 64px}
+
+  /* ---------- masthead ---------- */
+  .eyebrow{
+    font-family:var(--mono);font-size:11px;letter-spacing:.18em;
+    text-transform:uppercase;color:var(--accent);
+    display:flex;align-items:center;gap:12px;
+  }
+  .eyebrow::after{content:"";flex:1;height:1px;background:var(--hairline)}
+  h1{
+    font-family:var(--serif);font-weight:400;
+    font-size:clamp(40px,6vw,64px);line-height:1.08;
+    margin:16px 0 12px;letter-spacing:.01em;
+  }
+  h1 .en{font-style:italic;color:var(--ink-2);font-size:.52em;margin-left:12px;white-space:nowrap}
+  .lede{color:var(--ink-2);max-width:640px;font-size:15px}
+  .lede strong{color:var(--ink);font-weight:600}
+
+  /* ---------- summary strip ---------- */
+  .summary{
+    margin-top:32px;border:1px solid var(--hairline);border-radius:10px;
+    background:var(--paper-2);
+    display:grid;grid-template-columns:repeat(4,1fr);
+  }
+  .summary .cell{padding:16px 20px}
+  .summary .cell + .cell{border-left:1px solid var(--hairline-2)}
+  .summary .label{
+    font-family:var(--mono);font-size:10px;letter-spacing:.16em;
+    text-transform:uppercase;color:var(--ink-3);margin-bottom:4px;
+  }
+  .summary .value{font-family:var(--mono);font-size:22px;font-weight:500;font-variant-numeric:tabular-nums}
+  .summary .value small{font-size:12px;color:var(--ink-3)}
+  .summary .value.up{color:var(--up)}
+  .summary .value.down{color:var(--down)}
+
+  /* ---------- controls ---------- */
+  .controls{
+    margin:24px 0 12px;display:flex;flex-wrap:wrap;gap:12px;
+    align-items:center;justify-content:space-between;
+  }
+  .filters{display:flex;gap:8px;flex-wrap:wrap}
+  button{
+    font-family:var(--sans);font-size:13px;color:var(--ink-2);
+    background:transparent;border:1px solid var(--hairline);
+    border-radius:999px;padding:6px 16px;cursor:pointer;
+    transition:color .15s,border-color .15s,background .15s;
+  }
+  button:hover{color:var(--ink);border-color:var(--ink-3)}
+  button.active{background:var(--ink);border-color:var(--ink);color:var(--paper-2)}
+  button:disabled{opacity:.45;cursor:default}
+  .actions{display:flex;gap:8px;align-items:center}
+  .actions .hint{font-family:var(--mono);font-size:11px;color:var(--ink-3)}
+
+  /* ---------- table ---------- */
+  .table-card{
+    border:1px solid var(--hairline);border-radius:10px;
+    background:var(--paper-2);overflow-x:auto;
+  }
+  table{width:100%;border-collapse:collapse;min-width:760px}
+  thead th{
+    font-family:var(--mono);font-size:10px;font-weight:500;
+    letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3);
+    text-align:right;padding:14px 16px 10px;
+    border-bottom:1px solid var(--hairline);white-space:nowrap;
+  }
+  thead th:first-child,thead th:nth-child(2){text-align:left}
+  thead th.sortable{cursor:pointer;user-select:none}
+  thead th.sortable:hover{color:var(--accent)}
+  tbody td{
+    padding:12px 16px;border-bottom:1px solid var(--hairline-2);
+    text-align:right;vertical-align:middle;white-space:nowrap;
+  }
+  tbody tr:last-child td{border-bottom:none}
+  tbody tr{transition:background .12s}
+  tbody tr:hover{background:#f3ecdc}
+  td.name{text-align:left}
+  td.name .idx{font-weight:600;font-size:15px}
+  td.name .sym{
+    display:block;font-family:var(--mono);font-size:10px;
+    letter-spacing:.08em;color:var(--ink-3);margin-top:2px;
+  }
+  td.region{text-align:left;color:var(--ink-2);font-size:13px}
+  td.region .rg{
+    font-family:var(--mono);font-size:10px;letter-spacing:.12em;
+    border:1px solid var(--hairline);border-radius:4px;
+    padding:2px 6px;margin-left:8px;color:var(--ink-3);
+  }
+  td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:14px}
+  td.price{font-weight:500}
+  td.change.up{color:var(--up)}
+  td.change.down{color:var(--down)}
+  td.change.flat{color:var(--flat)}
+  .pill{
+    display:inline-block;font-family:var(--mono);font-size:13px;font-weight:500;
+    font-variant-numeric:tabular-nums;border-radius:999px;padding:3px 10px;min-width:92px;
+    text-align:center;
+  }
+  .pill.up{color:var(--up);background:var(--up-bg)}
+  .pill.down{color:var(--down);background:var(--down-bg)}
+  .pill.flat{color:var(--flat);background:var(--flat-bg)}
+  td.spark{text-align:center}
+  td.date{font-family:var(--mono);font-size:12px;color:var(--ink-3)}
+  td.err{color:var(--ink-3);font-family:var(--mono);font-size:12px}
+  .state-row td{
+    text-align:center;padding:48px 16px;color:var(--ink-2);
+    font-family:var(--serif);font-size:20px;font-style:italic;
+  }
+  .banner{
+    display:none;margin-bottom:12px;border:1px solid var(--accent);
+    border-radius:10px;padding:12px 16px;color:var(--accent);
+    font-size:13px;background:#f9ece7;
+  }
+  .banner.show{display:block}
+
+  footer{
+    margin-top:32px;padding-top:16px;border-top:1px solid var(--hairline);
+    display:flex;flex-wrap:wrap;gap:8px 32px;justify-content:space-between;
+    font-family:var(--mono);font-size:11px;color:var(--ink-3);line-height:1.7;
+  }
+  @media (max-width:720px){
+    .wrap{padding:32px 16px 48px}
+    .summary{grid-template-columns:repeat(2,1fr)}
+    .summary .cell:nth-child(3){border-left:none}
+    .summary .cell:nth-child(n+3){border-top:1px solid var(--hairline-2)}
+    h1 .en{display:block;margin:4px 0 0}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="eyebrow">Global Markets · Daily Close</div>
+  <h1>全球股市涨跌幅<span class="en">around the world, at a glance</span></h1>
+  <p class="lede">美洲、欧洲、亚太 <strong>15 个主要股指</strong>的最新收盘价与单日涨跌幅，
+  涨跌幅为最近两个交易日收盘价对比，迷你走势为近 30 个交易日收盘。</p>
+
+  <section class="summary" aria-label="汇总">
+    <div class="cell"><div class="label">上涨</div><div class="value up" id="sum-up">—</div></div>
+    <div class="cell"><div class="label">下跌</div><div class="value down" id="sum-down">—</div></div>
+    <div class="cell"><div class="label">平均涨跌幅</div><div class="value" id="sum-avg">—</div></div>
+    <div class="cell"><div class="label">更新时间</div><div class="value" id="sum-time" style="font-size:15px;padding-top:4px">—</div></div>
+  </section>
+
+  <div class="controls">
+    <div class="filters" id="filters">
+      <button data-region="全部" class="active">全部</button>
+      <button data-region="美洲">美洲</button>
+      <button data-region="欧洲">欧洲</button>
+      <button data-region="亚太">亚太</button>
+    </div>
+    <div class="actions">
+      <span class="hint" id="refresh-hint">每 60 秒自动刷新</span>
+      <button id="sort-btn" title="按涨跌幅排序">涨跌幅排序 ↕</button>
+      <button id="refresh-btn">刷新</button>
+    </div>
+  </div>
+
+  <div class="banner" id="banner" role="alert"></div>
+
+  <div class="table-card">
+    <table>
+      <thead>
+        <tr>
+          <th>指数 Index</th>
+          <th>地区 Region</th>
+          <th>最新价 Last</th>
+          <th>涨跌额 Change</th>
+          <th class="sortable" id="th-pct" title="点击按涨跌幅排序">涨跌幅 % ↕</th>
+          <th style="text-align:center">近30日 Trend</th>
+          <th>数据日期 Date</th>
+        </tr>
+      </thead>
+      <tbody id="tbody">
+        <tr class="state-row"><td colspan="7">正在加载行情…</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <footer>
+    <span>数据来源：Stooq / Yahoo Finance 日线收盘价（每项标注实际数据源） · 服务端缓存约 5 分钟 · 各市场收盘时间不同，日期以各指数最新交易日为准</span>
+    <span>涨<span style="color:var(--up)">红</span>跌<span style="color:var(--down)">绿</span>（中国习惯）· 仅供参考，不构成投资建议</span>
+  </footer>
+</div>
+
+<script>
+'use strict';
+const state = { data: null, region: '全部', sort: 0 }; // sort: 0 默认, -1 降序, 1 升序
+const $ = (id) => document.getElementById(id);
+const fmtNum = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function dirOf(v) { return v > 0 ? 'up' : v < 0 ? 'down' : 'flat'; }
+function arrowOf(v) { return v > 0 ? '▲' : v < 0 ? '▼' : '—'; }
+function signed(v, digits) {
+  const s = Math.abs(v).toFixed(digits);
+  return (v > 0 ? '+' : v < 0 ? '−' : '') + s;
+}
+
+function sparkSvg(points, dir) {
+  if (!points || points.length < 2) return '<span style="color:var(--ink-3)">—</span>';
+  const w = 96, h = 28, pad = 2;
+  const min = Math.min(...points), max = Math.max(...points);
+  const span = (max - min) || 1;
+  const pts = points.map((p, i) => {
+    const x = pad + (i / (points.length - 1)) * (w - pad * 2);
+    const y = h - pad - ((p - min) / span) * (h - pad * 2);
+    return x.toFixed(1) + ',' + y.toFixed(1);
+  }).join(' ');
+  const color = dir === 'up' ? 'var(--up)' : dir === 'down' ? 'var(--down)' : 'var(--flat)';
+  return '<svg width="' + w + '" height="' + h + '" viewBox="0 0 ' + w + ' ' + h + '" aria-hidden="true">' +
+    '<polyline points="' + pts + '" fill="none" stroke="' + color + '" stroke-width="1.5" ' +
+    'stroke-linejoin="round" stroke-linecap="round"/></svg>';
+}
+
+function render() {
+  const tbody = $('tbody');
+  if (!state.data) return;
+  let rows = state.data.indices.slice();
+  if (state.region !== '全部') rows = rows.filter((r) => r.region === state.region);
+  if (state.sort !== 0) {
+    rows.sort((a, b) => {
+      const av = a.ok ? a.changePct : -Infinity;
+      const bv = b.ok ? b.changePct : -Infinity;
+      return state.sort === -1 ? bv - av : av - bv;
+    });
+  }
+  if (!rows.length) {
+    tbody.innerHTML = '<tr class="state-row"><td colspan="7">该区域暂无数据</td></tr>';
+    return;
+  }
+  tbody.innerHTML = rows.map((r) => {
+    if (!r.ok) {
+      return '<tr><td class="name"><span class="idx">' + r.name + '</span></td>' +
+        '<td class="region">' + r.country + '<span class="rg">' + r.region + '</span></td>' +
+        '<td class="err" colspan="5" title="' + String(r.error || '').replace(/"/g, '&quot;') + '">数据暂不可用</td></tr>';
+    }
+    const dir = dirOf(r.changePct);
+    return '<tr>' +
+      '<td class="name"><span class="idx">' + r.name + '</span>' +
+        '<span class="sym">' + (r.symbolUsed || '') + (r.sourceUsed ? ' · ' + r.sourceUsed : '') + '</span></td>' +
+      '<td class="region">' + r.country + '<span class="rg">' + r.region + '</span></td>' +
+      '<td class="num price">' + fmtNum.format(r.price) + '</td>' +
+      '<td class="num change ' + dir + '">' + signed(r.change, 2) + '</td>' +
+      '<td><span class="pill ' + dir + '">' + arrowOf(r.changePct) + ' ' + signed(r.changePct, 2) + '%</span></td>' +
+      '<td class="spark">' + sparkSvg(r.spark, dir) + '</td>' +
+      '<td class="date">' + r.date + '</td></tr>';
+  }).join('');
+}
+
+function renderSummary() {
+  const ok = state.data.indices.filter((r) => r.ok);
+  const up = ok.filter((r) => r.changePct > 0).length;
+  const down = ok.filter((r) => r.changePct < 0).length;
+  $('sum-up').innerHTML = up + ' <small>/ ' + ok.length + ' 个指数</small>';
+  $('sum-down').innerHTML = down + ' <small>/ ' + ok.length + ' 个指数</small>';
+  if (ok.length) {
+    const avg = ok.reduce((s, r) => s + r.changePct, 0) / ok.length;
+    const el = $('sum-avg');
+    el.textContent = signed(avg, 2) + '%';
+    el.className = 'value ' + dirOf(avg);
+  } else {
+    $('sum-avg').textContent = '—';
+  }
+  const t = new Date(state.data.updatedAt);
+  $('sum-time').textContent = isNaN(t) ? '—' :
+    t.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+}
+
+async function load(force) {
+  const btn = $('refresh-btn');
+  btn.disabled = true;
+  btn.textContent = '刷新中…';
+  try {
+    const res = await fetch('/api/markets' + (force ? '?refresh=1' : ''));
+    const data = await res.json();
+    state.data = data;
+    const banner = $('banner');
+    if (!data.ok) {
+      banner.textContent = data.error || '行情获取失败，请稍后重试。';
+      banner.classList.add('show');
+    } else if (data.okCount < data.count) {
+      banner.textContent = '部分指数数据暂不可用（' + data.okCount + '/' + data.count + ' 已更新），其余显示为「数据暂不可用」。';
+      banner.classList.add('show');
+    } else {
+      banner.classList.remove('show');
+    }
+    renderSummary();
+    render();
+  } catch (err) {
+    const banner = $('banner');
+    banner.textContent = '无法连接服务器获取行情：' + err.message;
+    banner.classList.add('show');
+    if (!state.data) {
+      $('tbody').innerHTML = '<tr class="state-row"><td colspan="7">加载失败，请点「刷新」重试</td></tr>';
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '刷新';
+  }
+}
+
+$('filters').addEventListener('click', (e) => {
+  const btn = e.target.closest('button[data-region]');
+  if (!btn) return;
+  state.region = btn.dataset.region;
+  document.querySelectorAll('#filters button').forEach((b) =>
+    b.classList.toggle('active', b === btn));
+  render();
+});
+
+function cycleSort() {
+  state.sort = state.sort === 0 ? -1 : state.sort === -1 ? 1 : 0;
+  const label = state.sort === -1 ? '涨跌幅降序 ↓' : state.sort === 1 ? '涨跌幅升序 ↑' : '涨跌幅排序 ↕';
+  $('sort-btn').textContent = label;
+  $('th-pct').textContent = '涨跌幅 % ' + (state.sort === -1 ? '↓' : state.sort === 1 ? '↑' : '↕');
+  render();
+}
+$('sort-btn').addEventListener('click', cycleSort);
+$('th-pct').addEventListener('click', cycleSort);
+$('refresh-btn').addEventListener('click', () => load(true));
+
+load(false);
+setInterval(() => load(false), 60 * 1000);
+</script>
+</body>
+</html>
