@@ -1,7 +1,7 @@
 # 全球股市涨跌幅 · Global Markets
 
 零第三方依赖的 Node 网站：全球 15 个主要股指的近实时价、涨跌额、涨跌幅，
-每 2 秒自动更新；点击任意一行展开分时 / 日K / 周K（均线、成交量、十字线）。
+每 2 秒自动更新；点击任意一行展开实时 / 5日 / 30日 / 6个月K线（均线、成交量、十字线）。
 
 ## 运行
 
@@ -23,8 +23,13 @@ DeployVera：把本目录文件作为项目，安装命令留空 / `npm ci` 均�
   服务端缓存约 3 秒，有人看页面时后台保持刷新。
 - `GET /api/markets` — 日线收盘价与近 30 日迷你走势（兼容旧版），缓存约 10 分钟；
   `?refresh=1` 触发后台刷新（最短间隔 30 秒），立即返回现有缓存。
-- `GET /api/chart?symbol=^GSPC&kind=intraday|daily|weekly` — OHLCV K线数据，
-  symbol 只允许下表 15 个指数；缓存分时约 30 秒、日K/周K 约 10 分钟。
+- `GET /api/chart?symbol=^GSPC&kind=realtime|5d|30d|6mo` — OHLCV K线数据，
+  symbol 只允许下表 15 个指数；缓存实时约 30 秒、5日约 2 分钟、
+  30日/6个月约 10 分钟。旧 kind `intraday`→`realtime`、`daily`→`6mo`
+  仍兼容。四个 tab：实时=当日 1 分钟分时（展开时每 30 秒刷新）、
+  5日=近 5 个交易日 5 分钟分时（每 60 秒刷新）、30日=近 30 个交易日
+  日K、6个月=近 6 个月日K（约 120 根）；30日/6个月带 MA5/10/20
+  （均线按完整 6 个月序列计算，30日截取显示不断头）与成交量。
 - `GET /healthz` — 健康检查，200
 
 ## 健壮性（防 Failed to fetch）
@@ -53,8 +58,9 @@ Yahoo Finance 免费接口（免 key）：
   失败自动切 `query2`。这是**近实时价，通常延迟数秒到十几秒**，
   不是交易所直连 tick；休市指数显示最后成交价和数据时间，不会假装跳动。
 - 日线/K线：`query1.finance.yahoo.com/v8/finance/chart/{symbol}`，
-  分时 `range=1d&interval=1m`、日K `range=6mo&interval=1d`、
-  周K `range=2y&interval=1wk`。指数成交量 Yahoo 常为 0，前端会如实标注
+  实时 `range=1d&interval=1m`、5日 `range=5d&interval=5m`、
+  30日/6个月 `range=6mo&interval=1d`（前端截取显示根数）。
+  指数成交量 Yahoo 常为 0，前端会如实标注
   「成交量数据不可用」。
 - Stooq 日线 CSV 自 2026 年起需要免费 apikey（无 key 返回 403），
   仅当设置环境变量 `STOOQ_APIKEY` 时才作为日线 fallback 启用。

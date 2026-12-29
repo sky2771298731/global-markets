@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>全球股市涨跌幅 · Global Markets</title>
-<meta name="description" content="全球主要股指近实时价与涨跌幅，数据来自 Yahoo Finance，点击任意指数查看分时与K线。">
+<meta name="description" content="全球主要股指近实时价与涨跌幅，数据来自 Yahoo Finance，点击任意指数查看实时 / 5日 / 30日 / 6个月K线。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -227,7 +227,7 @@
   <div class="eyebrow">Global Markets · Near Real-Time</div>
   <h1>全球股市涨跌幅<span class="en">around the world, at a glance</span></h1>
   <p class="lede">美洲、欧洲、亚太 <strong>15 个主要股指</strong>的近实时价与涨跌幅（对昨收），
-  每 2 秒自动更新。点击任意一行展开分时 / 日K / 周K；休市指数显示最后价与数据时间。</p>
+  每 2 秒自动更新。点击任意一行展开实时 / 5日 / 30日 / 6个月K线；休市指数显示最后价与数据时间。</p>
 
   <section class="summary" aria-label="汇总">
     <div class="cell"><div class="label">上涨</div><div class="value up" id="sum-up">—</div></div>
@@ -303,7 +303,7 @@ const state = {
   sort: 0,                 // 0 默认, -1 降序, 1 升序
   rows: new Map(),         // symbol -> merged row data
   expanded: null,          // symbol
-  chartKind: 'intraday',
+  chartKind: 'realtime',
   chartCache: new Map(),   // symbol|kind -> {at, payload}
   lastPrice: new Map(),    // symbol -> price, for flash
   hasData: false,
@@ -441,7 +441,7 @@ function rowHtml(r) {
 }
 
 function detailHtml(r) {
-  const tabs = [['intraday', '分时'], ['daily', '日K'], ['weekly', '周K']]
+  const tabs = [['realtime', '实时'], ['5d', '5日'], ['30d', '30日'], ['6mo', '6个月']]
     .map(([k, label]) => '<button data-kind="' + k + '"' +
       (state.chartKind === k ? ' class="active"' : '') + '>' + label + '</button>').join('');
   const meta = [
@@ -595,11 +595,13 @@ async function pollQuotes() {
     } else {
       setBanner(null);
     }
-    // Keep an expanded intraday chart fresh (server caches 30s).
-    if (state.expanded && state.chartKind === 'intraday' &&
-        Date.now() - state.lastChartRefreshAt > 30000) {
+    // Keep an expanded realtime/5d chart fresh (server caches 30s/2min).
+    const chartRefreshMs = state.chartKind === 'realtime' ? 30000
+      : state.chartKind === '5d' ? 60000 : 0;
+    if (state.expanded && chartRefreshMs &&
+        Date.now() - state.lastChartRefreshAt > chartRefreshMs) {
       state.lastChartRefreshAt = Date.now();
-      loadChart(state.expanded, 'intraday', true);
+      loadChart(state.expanded, state.chartKind, true);
     }
     schedulePoll(2000);
   } catch (err) {
@@ -694,8 +696,18 @@ function movingAverage(points, n) {
 function fmtExchangeTime(tSec, gmtoffset, kind) {
   const d = new Date((tSec + (gmtoffset || 0)) * 1000);
   const p = (n) => String(n).padStart(2, '0');
-  if (kind === 'intraday') return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+  if (kind === 'realtime') return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+  if (kind === '5d') {
+    return p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate()) + ' ' +
+      p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+  }
   return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
+}
+
+function exchangeDateKey(tSec, gmtoffset) {
+  const d = new Date((tSec + (gmtoffset || 0)) * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
 }
 
 async function loadChart(symbol, kind, force) {
@@ -703,7 +715,7 @@ async function loadChart(symbol, kind, force) {
   if (!wrap) return;
   const key = symbol + '|' + kind;
   const cached = state.chartCache.get(key);
-  const clientTtl = kind === 'intraday' ? 25000 : 5 * 60 * 1000;
+  const clientTtl = kind === 'realtime' ? 25000 : kind === '5d' ? 55000 : 5 * 60 * 1000;
   if (!force && cached && Date.now() - cached.at < clientTtl) {
     drawChart(wrap, cached.payload, kind);
     return;
@@ -734,10 +746,13 @@ function drawChart(wrap, payload, kind) {
     return;
   }
   const meta = payload.meta || {};
-  const limit = kind === 'daily' ? 120 : kind === 'weekly' ? 104 : all.length;
+  const isLine = kind === 'realtime' || kind === '5d';
+  // 30d shows the last 30 daily candles; MAs are computed on the full
+  // 6mo series first, then sliced, so they do not break at the left edge.
+  const limit = kind === '30d' ? 30 : kind === '6mo' ? 120 : all.length;
   const startIdx = Math.max(0, all.length - limit);
   const pts = all.slice(startIdx);
-  const mas = kind === 'intraday' ? [] :
+  const mas = isLine ? [] :
     MA_DEFS.map((d) => ({ ...d, values: movingAverage(all, d.n).slice(startIdx) }));
 
   const W = 1000, H = 400;
@@ -751,7 +766,7 @@ function drawChart(wrap, payload, kind) {
   for (const ma of mas) for (const v of ma.values) {
     if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
   }
-  if (kind === 'intraday' && Number.isFinite(meta.prevClose)) {
+  if (kind === 'realtime' && Number.isFinite(meta.prevClose)) {
     lo = Math.min(lo, meta.prevClose); hi = Math.max(hi, meta.prevClose);
   }
   const pad = (hi - lo) * 0.06 || 1;
@@ -772,13 +787,29 @@ function drawChart(wrap, payload, kind) {
       '<text x="' + (W - padR + 8) + '" y="' + (yy + 4) + '" font-size="11" fill="var(--ink-3)" ' +
       'font-family="var(--mono)">' + fmtNum.format(v) + '</text>';
   }
-  // date labels
-  const tickCount = Math.min(6, pts.length);
-  for (let t = 0; t < tickCount; t++) {
-    const i = Math.round((t / (tickCount - 1 || 1)) * (pts.length - 1));
-    svg += '<text x="' + x(i) + '" y="' + axisY + '" font-size="11" fill="var(--ink-3)" ' +
-      'font-family="var(--mono)" text-anchor="' + (t === 0 ? 'start' : t === tickCount - 1 ? 'end' : 'middle') + '">' +
-      fmtExchangeTime(pts[i].t, meta.gmtoffset, kind) + '</text>';
+  // date labels (5d: one tick per trading day + day separators)
+  if (kind === '5d') {
+    let prevDay = null;
+    pts.forEach((p, i) => {
+      const day = exchangeDateKey(p.t, meta.gmtoffset);
+      if (day === prevDay) return;
+      if (prevDay !== null) {
+        svg += '<line x1="' + x(i) + '" x2="' + x(i) + '" y1="' + padT + '" y2="' +
+          (volTop + volH) + '" stroke="var(--hairline-2)" stroke-width="1" stroke-dasharray="2 4"/>';
+      }
+      svg += '<text x="' + x(i) + '" y="' + axisY + '" font-size="11" fill="var(--ink-3)" ' +
+        'font-family="var(--mono)" text-anchor="' + (i === 0 ? 'start' : 'middle') + '">' +
+        day + '</text>';
+      prevDay = day;
+    });
+  } else {
+    const tickCount = Math.min(6, pts.length);
+    for (let t = 0; t < tickCount; t++) {
+      const i = Math.round((t / (tickCount - 1 || 1)) * (pts.length - 1));
+      svg += '<text x="' + x(i) + '" y="' + axisY + '" font-size="11" fill="var(--ink-3)" ' +
+        'font-family="var(--mono)" text-anchor="' + (t === 0 ? 'start' : t === tickCount - 1 ? 'end' : 'middle') + '">' +
+        fmtExchangeTime(pts[i].t, meta.gmtoffset, kind) + '</text>';
+    }
   }
   // volume
   if (hasVol) {
@@ -797,10 +828,11 @@ function drawChart(wrap, payload, kind) {
       'font-family="var(--mono)">成交量数据不可用</text>';
   }
 
-  if (kind === 'intraday') {
+  if (isLine) {
     const last = pts[pts.length - 1].close;
-    const lineColor = Number.isFinite(meta.prevClose) && last < meta.prevClose ? down : up;
-    if (Number.isFinite(meta.prevClose)) {
+    const lineBase = kind === 'realtime' ? meta.prevClose : pts[0].close;
+    const lineColor = Number.isFinite(lineBase) && last < lineBase ? down : up;
+    if (kind === 'realtime' && Number.isFinite(meta.prevClose)) {
       const yy = y(meta.prevClose);
       svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + yy + '" y2="' + yy +
         '" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="5 4"/>' +
@@ -823,9 +855,13 @@ function drawChart(wrap, payload, kind) {
       '<polyline points="' + linePts + '" fill="none" stroke="' + lineColor + '" stroke-width="1.8" ' +
       'stroke-linejoin="round"/>';
     $('chart-legend').innerHTML =
-      '<span><i style="background:' + lineColor + '"></i>分时价</span>' +
-      '<span><i style="background:#8a6d3b"></i>' + (hasVol ? '均价(VWAP)' : '均价') + '</span>' +
-      '<span>昨收虚线 · 时间为交易所当地时间</span>';
+      '<span><i style="background:' + lineColor + '"></i>' +
+        (kind === 'realtime' ? '实时价' : '5日分时价') + '</span>' +
+      '<span><i style="background:#8a6d3b"></i>' +
+        (kind === '5d' ? '5日' : '') + (hasVol ? '均价(VWAP)' : '均价') + '</span>' +
+      '<span>' + (kind === 'realtime'
+        ? '昨收虚线 · 时间为交易所当地时间'
+        : '近5个交易日 · 时间为交易所当地时间') + '</span>';
   } else {
     const bw = Math.max(1.5, (plotW / pts.length) * 0.65);
     pts.forEach((p, i) => {
@@ -847,7 +883,9 @@ function drawChart(wrap, payload, kind) {
     }
     $('chart-legend').innerHTML = mas.map((ma) =>
       '<span><i style="background:' + ma.color + '"></i>MA' + ma.n + '</span>').join('') +
-      '<span>' + (kind === 'daily' ? '近 ' + pts.length + ' 个交易日' : '近 ' + pts.length + ' 周') + '</span>';
+      '<span>' + (kind === '30d'
+        ? '近 ' + pts.length + ' 个交易日'
+        : '近6个月 · ' + pts.length + ' 个交易日') + '</span>';
   }
 
   // highest / lowest annotations
@@ -890,9 +928,11 @@ function drawChart(wrap, payload, kind) {
     hLine.setAttribute('y1', y(p.close)); hLine.setAttribute('y2', y(p.close));
     dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(p.close));
 
-    const base = kind === 'intraday'
+    const base = kind === 'realtime'
       ? meta.prevClose
-      : (i > 0 ? pts[i - 1].close : (startIdx > 0 ? all[startIdx - 1].close : p.open));
+      : kind === '5d'
+        ? pts[0].close
+        : (i > 0 ? pts[i - 1].close : (startIdx > 0 ? all[startIdx - 1].close : p.open));
     const pct = base ? ((p.close - base) / base) * 100 : null;
     const dir = pct === null ? 'flat' : dirOf(pct);
     tooltip.innerHTML =
@@ -931,7 +971,7 @@ $('tbody').addEventListener('click', (e) => {
   if (!tr) return;
   const symbol = tr.dataset.symbol;
   state.expanded = state.expanded === symbol ? null : symbol;
-  state.chartKind = 'intraday';
+  state.chartKind = 'realtime';
   state.lastChartRefreshAt = Date.now();
   renderTable();
 });

@@ -7,8 +7,9 @@
  *                near-real-time price vs previous close. Server cache ~3s,
  *                background refresh while the page is being viewed.
  *   /api/markets daily closes (price/change/30d sparkline), cache ~10min.
- *   /api/chart   OHLCV for intraday / daily / weekly candles, whitelisted
- *                symbols only, cache 30s (intraday) / 10min (daily, weekly).
+ *   /api/chart   OHLCV for realtime (1d/1m) / 5d (5d/5m) / 30d / 6mo
+ *                (daily candles) tabs, whitelisted symbols only, cache
+ *                30s (realtime) / 2min (5d) / 10min (30d, 6mo).
  *
  * Robustness: every endpoint is stale-while-revalidate — a cached payload
  * is returned immediately (even when stale) while one background refresh
@@ -22,14 +23,14 @@ const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 3000;
-const UA = 'Mozilla/5.0 (compatible; global-markets/1.1)';
+const UA = 'Mozilla/5.0 (compatible; global-markets/1.2)';
 
 const QUOTES_TTL_MS = 3000;          // spark cache; frontend polls every 2s
 const QUOTES_WAIT_MS = 8000;         // cold-cache wait limit
 const MARKETS_TTL_MS = 10 * 60 * 1000;
 const MARKETS_WAIT_MS = 10000;
 const MARKETS_MIN_REFRESH_MS = 30 * 1000;
-const CHART_TTL_MS = { intraday: 30 * 1000, daily: 10 * 60 * 1000, weekly: 10 * 60 * 1000 };
+const CHART_TTL_MS = { realtime: 30 * 1000, '5d': 2 * 60 * 1000, '30d': 10 * 60 * 1000, '6mo': 10 * 60 * 1000 };
 const CHART_WAIT_MS = 8000;
 const UPSTREAM_TIMEOUT_MS = 6000;    // per Yahoo request
 const ACTIVE_WINDOW_MS = 90 * 1000;  // background quotes refresh only while viewed
@@ -421,11 +422,17 @@ async function fetchMarkets() {
 
 /* ---------------- /api/chart (OHLCV candles) ---------------- */
 
+// Tab kinds. 30d and 6mo share the 6mo daily upstream series; the
+// frontend slices the last 30 candles for 30d so MA5/10/20 computed on
+// the full series stay continuous at the left edge.
 const CHART_KINDS = {
-  intraday: { range: '1d', interval: '1m' },
-  daily: { range: '6mo', interval: '1d' },
-  weekly: { range: '2y', interval: '1wk' },
+  realtime: { range: '1d', interval: '1m' },
+  '5d': { range: '5d', interval: '5m' },
+  '30d': { range: '6mo', interval: '1d' },
+  '6mo': { range: '6mo', interval: '1d' },
 };
+// v1.1 kind names still accepted (weekly had no equivalent and is gone).
+const CHART_KIND_ALIASES = { intraday: 'realtime', daily: '6mo' };
 
 // Yahoo chart payload -> { meta, points:[{t,open,high,low,close,volume}] }
 function parseChartOhlcv(json) {
@@ -494,7 +501,7 @@ const marketsCache = makeSwrCache({
   ttlMs: MARKETS_TTL_MS, failTtlMs: 60000,
   backoffBaseMs: 30000, backoffMaxMs: 300000, fetchFn: fetchMarkets,
 });
-const chartCaches = new Map(); // `${symbol}|${kind}` -> cache (<=45 entries)
+const chartCaches = new Map(); // `${symbol}|${kind}` -> cache (<=60 entries)
 function chartCacheFor(index, kind) {
   const key = `${index.yahoo}|${kind}`;
   if (!chartCaches.has(key)) {
@@ -582,12 +589,13 @@ function createServer() {
         }
       } else if (url.pathname === '/api/chart') {
         const symbol = url.searchParams.get('symbol') || '';
-        const kind = url.searchParams.get('kind') || '';
+        const rawKind = url.searchParams.get('kind') || '';
+        const kind = CHART_KIND_ALIASES[rawKind] || rawKind;
         const index = INDEX_BY_SYMBOL.get(symbol);
         if (!index) {
           sendJson(res, 400, { ok: false, error: 'symbol 不在支持的指数列表内' });
         } else if (!CHART_KINDS[kind]) {
-          sendJson(res, 400, { ok: false, error: 'kind 必须是 intraday / daily / weekly' });
+          sendJson(res, 400, { ok: false, error: 'kind 必须是 realtime / 5d / 30d / 6mo' });
         } else {
           const payload = await chartCacheFor(index, kind).get(CHART_WAIT_MS);
           if (!payload) {

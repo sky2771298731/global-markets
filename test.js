@@ -240,6 +240,9 @@ async function testServerWithMockYahoo() {
     assert.strictEqual(home.status, 200);
     assert.ok(home.body.includes('全球股市涨跌幅'), 'homepage renders');
     assert.ok(home.body.includes('/api/quotes'), 'homepage polls quotes');
+    for (const label of ['实时', '5日', '30日', '6个月']) {
+      assert.ok(home.body.includes(label), 'homepage has tab ' + label);
+    }
 
     const health = await get(port, '/healthz');
     assert.strictEqual(health.status, 200);
@@ -266,7 +269,7 @@ async function testServerWithMockYahoo() {
     assert.strictEqual(m.indices[0].symbol, '^GSPC');
     assert.ok(m.indices[0].spark.length >= 2, '30d spark present');
 
-    for (const kind of ['intraday', 'daily', 'weekly']) {
+    for (const kind of ['realtime', '5d', '30d', '6mo']) {
       const chart = await get(port,
         '/api/chart?symbol=' + encodeURIComponent('^GSPC') + '&kind=' + kind);
       assert.strictEqual(chart.status, 200, kind + ' chart ok');
@@ -277,7 +280,11 @@ async function testServerWithMockYahoo() {
       assert.strictEqual(c.points[0].close, 100);
       assert.strictEqual(c.meta.prevClose, 100);
     }
-    const badSymbol = await get(port, '/api/chart?symbol=AAPL&kind=daily');
+    const legacy = await get(port,
+      '/api/chart?symbol=' + encodeURIComponent('^GSPC') + '&kind=intraday');
+    assert.strictEqual(legacy.status, 200, 'legacy intraday alias ok');
+    assert.strictEqual(JSON.parse(legacy.body).kind, 'realtime', 'intraday maps to realtime');
+    const badSymbol = await get(port, '/api/chart?symbol=AAPL&kind=6mo');
     assert.strictEqual(badSymbol.status, 400, 'non-whitelisted symbol rejected');
     const badKind = await get(port,
       '/api/chart?symbol=' + encodeURIComponent('^GSPC') + '&kind=yearly');
