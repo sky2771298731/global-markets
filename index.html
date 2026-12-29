@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>全球股市涨跌幅 · Global Markets</title>
-<meta name="description" content="全球主要股指最新价与涨跌幅，数据来自 Stooq / Yahoo Finance 日线。">
+<meta name="description" content="全球主要股指近实时价与涨跌幅，数据来自 Yahoo Finance，点击任意指数查看分时与K线。">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -39,7 +39,6 @@
   }
   .wrap{max-width:1120px;margin:0 auto;padding:48px 24px 64px}
 
-  /* ---------- masthead ---------- */
   .eyebrow{
     font-family:var(--mono);font-size:11px;letter-spacing:.18em;
     text-transform:uppercase;color:var(--accent);
@@ -52,10 +51,9 @@
     margin:16px 0 12px;letter-spacing:.01em;
   }
   h1 .en{font-style:italic;color:var(--ink-2);font-size:.52em;margin-left:12px;white-space:nowrap}
-  .lede{color:var(--ink-2);max-width:640px;font-size:15px}
+  .lede{color:var(--ink-2);max-width:680px;font-size:15px}
   .lede strong{color:var(--ink);font-weight:600}
 
-  /* ---------- summary strip ---------- */
   .summary{
     margin-top:32px;border:1px solid var(--hairline);border-radius:10px;
     background:var(--paper-2);
@@ -72,7 +70,6 @@
   .summary .value.up{color:var(--up)}
   .summary .value.down{color:var(--down)}
 
-  /* ---------- controls ---------- */
   .controls{
     margin:24px 0 12px;display:flex;flex-wrap:wrap;gap:12px;
     align-items:center;justify-content:space-between;
@@ -90,12 +87,11 @@
   .actions{display:flex;gap:8px;align-items:center}
   .actions .hint{font-family:var(--mono);font-size:11px;color:var(--ink-3)}
 
-  /* ---------- table ---------- */
   .table-card{
     border:1px solid var(--hairline);border-radius:10px;
     background:var(--paper-2);overflow-x:auto;
   }
-  table{width:100%;border-collapse:collapse;min-width:760px}
+  table{width:100%;border-collapse:collapse;min-width:780px}
   thead th{
     font-family:var(--mono);font-size:10px;font-weight:500;
     letter-spacing:.16em;text-transform:uppercase;color:var(--ink-3);
@@ -110,10 +106,16 @@
     text-align:right;vertical-align:middle;white-space:nowrap;
   }
   tbody tr:last-child td{border-bottom:none}
-  tbody tr{transition:background .12s}
-  tbody tr:hover{background:#f3ecdc}
+  tbody tr.data-row{cursor:pointer;transition:background .12s}
+  tbody tr.data-row:hover{background:#f3ecdc}
+  tbody tr.data-row.expanded{background:#f3ecdc}
   td.name{text-align:left}
   td.name .idx{font-weight:600;font-size:15px}
+  td.name .chev{
+    display:inline-block;margin-left:8px;color:var(--ink-3);font-size:11px;
+    transition:transform .15s;
+  }
+  tr.expanded td.name .chev{transform:rotate(90deg)}
   td.name .sym{
     display:block;font-family:var(--mono);font-size:10px;
     letter-spacing:.08em;color:var(--ink-3);margin-top:2px;
@@ -125,7 +127,11 @@
     padding:2px 6px;margin-left:8px;color:var(--ink-3);
   }
   td.num{font-family:var(--mono);font-variant-numeric:tabular-nums;font-size:14px}
-  td.price{font-weight:500}
+  td.price{font-weight:500;border-radius:4px}
+  @keyframes flashUp{0%{background:var(--up-bg)}100%{background:transparent}}
+  @keyframes flashDown{0%{background:var(--down-bg)}100%{background:transparent}}
+  td.price.flash-up{animation:flashUp .9s ease-out}
+  td.price.flash-down{animation:flashDown .9s ease-out}
   td.change.up{color:var(--up)}
   td.change.down{color:var(--down)}
   td.change.flat{color:var(--flat)}
@@ -138,8 +144,19 @@
   .pill.down{color:var(--down);background:var(--down-bg)}
   .pill.flat{color:var(--flat);background:var(--flat-bg)}
   td.spark{text-align:center}
-  td.date{font-family:var(--mono);font-size:12px;color:var(--ink-3)}
-  td.err{color:var(--ink-3);font-family:var(--mono);font-size:12px}
+  td.state{font-family:var(--mono);font-size:11px;color:var(--ink-3)}
+  td.state .badge{
+    display:inline-block;border:1px solid var(--hairline);border-radius:999px;
+    padding:2px 8px;margin-bottom:2px;font-size:10px;letter-spacing:.08em;
+  }
+  td.state .badge.trading{color:var(--accent);border-color:var(--accent)}
+  td.state .badge.trading::before{
+    content:"";display:inline-block;width:6px;height:6px;border-radius:50%;
+    background:var(--accent);margin-right:5px;vertical-align:1px;
+    animation:pulse 1.6s ease-in-out infinite;
+  }
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.25}}
+  td.state .mtime{display:block;font-variant-numeric:tabular-nums}
   .state-row td{
     text-align:center;padding:48px 16px;color:var(--ink-2);
     font-family:var(--serif);font-size:20px;font-style:italic;
@@ -148,8 +165,48 @@
     display:none;margin-bottom:12px;border:1px solid var(--accent);
     border-radius:10px;padding:12px 16px;color:var(--accent);
     font-size:13px;background:#f9ece7;
+    align-items:center;justify-content:space-between;gap:12px;
   }
-  .banner.show{display:block}
+  .banner.show{display:flex}
+  .banner button{border-color:var(--accent);color:var(--accent);flex:none}
+
+  /* ---------- detail / K线 ---------- */
+  tr.detail-row td{padding:0;background:#f8f3e8;text-align:left;white-space:normal}
+  .detail{padding:16px 20px 20px}
+  .detail-head{
+    display:flex;flex-wrap:wrap;gap:12px;align-items:center;
+    justify-content:space-between;margin-bottom:8px;
+  }
+  .detail-title{font-weight:600;font-size:15px}
+  .detail-title .sym{font-family:var(--mono);font-size:11px;color:var(--ink-3);margin-left:8px;letter-spacing:.08em}
+  .detail-meta{
+    font-family:var(--mono);font-size:11px;color:var(--ink-2);
+    display:flex;flex-wrap:wrap;gap:4px 20px;margin-bottom:12px;
+    font-variant-numeric:tabular-nums;
+  }
+  .detail-meta b{color:var(--ink);font-weight:500}
+  .tabs{display:flex;gap:8px}
+  .tabs button{padding:4px 14px}
+  .chart-wrap{position:relative}
+  .chart-wrap svg{display:block;width:100%;min-width:640px;height:auto}
+  .chart-status{
+    padding:48px 16px;text-align:center;color:var(--ink-2);
+    font-family:var(--serif);font-style:italic;font-size:18px;
+  }
+  .chart-status button{margin-left:12px;font-style:normal}
+  .tooltip{
+    position:absolute;pointer-events:none;display:none;z-index:2;
+    background:var(--paper-2);border:1px solid var(--hairline);border-radius:8px;
+    padding:8px 12px;font-family:var(--mono);font-size:11px;line-height:1.7;
+    color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:nowrap;
+  }
+  .tooltip b{color:var(--ink);font-weight:500}
+  .tooltip .up{color:var(--up)} .tooltip .down{color:var(--down)}
+  .legend{
+    font-family:var(--mono);font-size:11px;color:var(--ink-3);
+    display:flex;gap:16px;flex-wrap:wrap;margin-bottom:4px;
+  }
+  .legend i{display:inline-block;width:14px;height:2px;vertical-align:middle;margin-right:5px}
 
   footer{
     margin-top:32px;padding-top:16px;border-top:1px solid var(--hairline);
@@ -167,10 +224,10 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="eyebrow">Global Markets · Daily Close</div>
+  <div class="eyebrow">Global Markets · Near Real-Time</div>
   <h1>全球股市涨跌幅<span class="en">around the world, at a glance</span></h1>
-  <p class="lede">美洲、欧洲、亚太 <strong>15 个主要股指</strong>的最新收盘价与单日涨跌幅，
-  涨跌幅为最近两个交易日收盘价对比，迷你走势为近 30 个交易日收盘。</p>
+  <p class="lede">美洲、欧洲、亚太 <strong>15 个主要股指</strong>的近实时价与涨跌幅（对昨收），
+  每 2 秒自动更新。点击任意一行展开分时 / 日K / 周K；休市指数显示最后价与数据时间。</p>
 
   <section class="summary" aria-label="汇总">
     <div class="cell"><div class="label">上涨</div><div class="value up" id="sum-up">—</div></div>
@@ -187,13 +244,16 @@
       <button data-region="亚太">亚太</button>
     </div>
     <div class="actions">
-      <span class="hint" id="refresh-hint">每 60 秒自动刷新</span>
+      <span class="hint" id="refresh-hint">每 2 秒更新 · 页面隐藏时暂停</span>
       <button id="sort-btn" title="按涨跌幅排序">涨跌幅排序 ↕</button>
       <button id="refresh-btn">刷新</button>
     </div>
   </div>
 
-  <div class="banner" id="banner" role="alert"></div>
+  <div class="banner" id="banner" role="alert">
+    <span id="banner-text"></span>
+    <button id="banner-retry" style="display:none">重试</button>
+  </div>
 
   <div class="table-card">
     <table>
@@ -204,34 +264,136 @@
           <th>最新价 Last</th>
           <th>涨跌额 Change</th>
           <th class="sortable" id="th-pct" title="点击按涨跌幅排序">涨跌幅 % ↕</th>
-          <th style="text-align:center">近30日 Trend</th>
-          <th>数据日期 Date</th>
+          <th style="text-align:center">走势 Trend</th>
+          <th>状态 · 数据时间</th>
         </tr>
       </thead>
-      <tbody id="tbody">
-        <tr class="state-row"><td colspan="7">正在加载行情…</td></tr>
-      </tbody>
+      <tbody id="tbody"></tbody>
     </table>
   </div>
 
   <footer>
-    <span>数据来源：Stooq / Yahoo Finance 日线收盘价（每项标注实际数据源） · 服务端缓存约 5 分钟 · 各市场收盘时间不同，日期以各指数最新交易日为准</span>
+    <span>数据来源：Yahoo Finance 免费源近实时价，通常延迟数秒到十几秒，非交易所直连 tick；涨跌幅为最新价对昨收。休市指数为最后成交价，不会跳动。</span>
     <span>涨<span style="color:var(--up)">红</span>跌<span style="color:var(--down)">绿</span>（中国习惯）· 仅供参考，不构成投资建议</span>
   </footer>
 </div>
 
 <script>
 'use strict';
-const state = { data: null, region: '全部', sort: 0 }; // sort: 0 默认, -1 降序, 1 升序
+const INDICES = [
+  { name: '标普500', country: '美国', region: '美洲', symbol: '^GSPC' },
+  { name: '道琼斯工业', country: '美国', region: '美洲', symbol: '^DJI' },
+  { name: '纳斯达克100', country: '美国', region: '美洲', symbol: '^NDX' },
+  { name: '加拿大TSX', country: '加拿大', region: '美洲', symbol: '^GSPTSE' },
+  { name: '巴西Bovespa', country: '巴西', region: '美洲', symbol: '^BVSP' },
+  { name: '英国富时100', country: '英国', region: '欧洲', symbol: '^FTSE' },
+  { name: '德国DAX', country: '德国', region: '欧洲', symbol: '^GDAXI' },
+  { name: '法国CAC40', country: '法国', region: '欧洲', symbol: '^FCHI' },
+  { name: '欧洲斯托克50', country: '欧元区', region: '欧洲', symbol: '^STOXX50E' },
+  { name: '日经225', country: '日本', region: '亚太', symbol: '^N225' },
+  { name: '恒生指数', country: '中国香港', region: '亚太', symbol: '^HSI' },
+  { name: '上证综指', country: '中国', region: '亚太', symbol: '000001.SS' },
+  { name: '韩国KOSPI', country: '韩国', region: '亚太', symbol: '^KS11' },
+  { name: '印度Sensex', country: '印度', region: '亚太', symbol: '^BSESN' },
+  { name: '澳洲ASX200', country: '澳大利亚', region: '亚太', symbol: '^AXJO' },
+];
+
+const state = {
+  region: '全部',
+  sort: 0,                 // 0 默认, -1 降序, 1 升序
+  rows: new Map(),         // symbol -> merged row data
+  expanded: null,          // symbol
+  chartKind: 'intraday',
+  chartCache: new Map(),   // symbol|kind -> {at, payload}
+  lastPrice: new Map(),    // symbol -> price, for flash
+  hasData: false,
+  wakeDeadline: Date.now() + 90 * 1000, // free-container cold start can take ~1-2 min
+  lastOkAt: null,
+  failStreak: 0,
+  pollTimer: null,
+  lastChartRefreshAt: 0,
+};
+for (const idx of INDICES) state.rows.set(idx.symbol, { ...idx, ok: false });
+
 const $ = (id) => document.getElementById(id);
 const fmtNum = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 function dirOf(v) { return v > 0 ? 'up' : v < 0 ? 'down' : 'flat'; }
 function arrowOf(v) { return v > 0 ? '▲' : v < 0 ? '▼' : '—'; }
 function signed(v, digits) {
-  const s = Math.abs(v).toFixed(digits);
-  return (v > 0 ? '+' : v < 0 ? '−' : '') + s;
+  if (!Number.isFinite(v)) return '—';
+  return (v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(digits);
 }
+function fmtVol(v) {
+  if (!Number.isFinite(v) || v <= 0) return '—';
+  if (v >= 1e8) return (v / 1e8).toFixed(2) + '亿';
+  if (v >= 1e4) return (v / 1e4).toFixed(1) + '万';
+  return String(Math.round(v));
+}
+function fmtClock(d) {
+  const p = (n) => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+function fmtMarketTime(iso, marketState) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (isNaN(d)) return '—';
+  const p = (n) => String(n).padStart(2, '0');
+  const today = new Date();
+  const sameDay = d.getFullYear() === today.getFullYear() &&
+    d.getMonth() === today.getMonth() && d.getDate() === today.getDate();
+  if (sameDay) return fmtClock(d);
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+
+/* ---------------- fetch with timeout + retry ---------------- */
+
+async function fetchJson(url, timeoutMs) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal });
+    let data = null;
+    try { data = await res.json(); } catch (_) { /* non-JSON */ }
+    if (!res.ok && !(data && data.okCount > 0)) {
+      throw new Error((data && data.error) || ('HTTP ' + res.status));
+    }
+    if (!data) throw new Error('服务器返回了无法解析的数据');
+    return data;
+  } catch (err) {
+    if (err.name === 'AbortError') throw new Error('请求超时');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function fetchWithRetry(url, timeoutMs, tries) {
+  let lastErr;
+  for (let i = 0; i < tries; i++) {
+    try {
+      return await fetchJson(url, timeoutMs);
+    } catch (err) {
+      lastErr = err;
+      if (i < tries - 1) await new Promise((r) => setTimeout(r, 800 * 2 ** i));
+    }
+  }
+  throw lastErr;
+}
+
+/* ---------------- banner ---------------- */
+
+function setBanner(text, showRetry) {
+  const banner = $('banner');
+  if (!text) { banner.classList.remove('show'); return; }
+  $('banner-text').textContent = text;
+  $('banner-retry').style.display = showRetry ? '' : 'none';
+  banner.classList.add('show');
+}
+
+/* ---------------- table ---------------- */
 
 function sparkSvg(points, dir) {
   if (!points || points.length < 2) return '<span style="color:var(--ink-3)">—</span>';
@@ -249,43 +411,120 @@ function sparkSvg(points, dir) {
     'stroke-linejoin="round" stroke-linecap="round"/></svg>';
 }
 
-function render() {
-  const tbody = $('tbody');
-  if (!state.data) return;
-  let rows = state.data.indices.slice();
+function stateBadge(r) {
+  if (!r.ok) {
+    return '<span class="badge">' + (state.hasData ? '无数据' : '加载中') +
+      '</span><span class="mtime">—</span>';
+  }
+  const label = r.marketState === 'trading' ? '交易中'
+    : r.marketState === 'closed' ? '已收盘' : '状态未知';
+  const cls = r.marketState === 'trading' ? 'badge trading' : 'badge';
+  return '<span class="' + cls + '">' + label + '</span>' +
+    '<span class="mtime">' + fmtMarketTime(r.marketTime, r.marketState) + '</span>';
+}
+
+function rowHtml(r) {
+  const dir = r.ok ? dirOf(r.changePct) : 'flat';
+  const spark = (r.sparkIntraday && r.sparkIntraday.length >= 2) ? r.sparkIntraday : r.spark30;
+  const sparkTitle = (r.sparkIntraday && r.sparkIntraday.length >= 2) ? '今日分时' : '近30日收盘';
+  return '<tr class="data-row' + (state.expanded === r.symbol ? ' expanded' : '') +
+    '" data-symbol="' + esc(r.symbol) + '" title="点击展开K线">' +
+    '<td class="name"><span class="idx">' + esc(r.name) + '</span><span class="chev">▸</span>' +
+      '<span class="sym">' + esc(r.symbol) + '</span></td>' +
+    '<td class="region">' + esc(r.country) + '<span class="rg">' + esc(r.region) + '</span></td>' +
+    '<td class="num price" data-cell="price">' + (r.ok ? fmtNum.format(r.price) : '—') + '</td>' +
+    '<td class="num change ' + dir + '" data-cell="change">' + (r.ok ? signed(r.change, 2) : '—') + '</td>' +
+    '<td data-cell="pct"><span class="pill ' + dir + '">' +
+      (r.ok ? arrowOf(r.changePct) + ' ' + signed(r.changePct, 2) + '%' : '—') + '</span></td>' +
+    '<td class="spark" data-cell="spark" title="' + sparkTitle + '">' + sparkSvg(spark, dir) + '</td>' +
+    '<td class="state" data-cell="state">' + stateBadge(r) + '</td></tr>';
+}
+
+function detailHtml(r) {
+  const tabs = [['intraday', '分时'], ['daily', '日K'], ['weekly', '周K']]
+    .map(([k, label]) => '<button data-kind="' + k + '"' +
+      (state.chartKind === k ? ' class="active"' : '') + '>' + label + '</button>').join('');
+  const meta = [
+    ['最新', r.ok ? fmtNum.format(r.price) : '—'],
+    ['昨收', Number.isFinite(r.prevClose) ? fmtNum.format(r.prevClose) : '—'],
+    ['今高', Number.isFinite(r.dayHigh) ? fmtNum.format(r.dayHigh) : '—'],
+    ['今低', Number.isFinite(r.dayLow) ? fmtNum.format(r.dayLow) : '—'],
+    ['成交量', fmtVol(r.volume)],
+    ['状态', r.marketState === 'trading' ? '交易中' : r.marketState === 'closed' ? '已收盘' : '未知'],
+    ['数据时间', fmtMarketTime(r.marketTime, r.marketState)],
+  ].map(([k, v]) => '<span>' + k + ' <b>' + esc(v) + '</b></span>').join('');
+  return '<tr class="detail-row"><td colspan="7"><div class="detail">' +
+    '<div class="detail-head"><span class="detail-title">' + esc(r.name) +
+      '<span class="sym">' + esc(r.symbol) + (r.currency ? ' · ' + esc(r.currency) : '') + '</span></span>' +
+      '<span class="tabs" id="chart-tabs">' + tabs + '</span></div>' +
+    '<div class="detail-meta" id="detail-meta">' + meta + '</div>' +
+    '<div class="legend" id="chart-legend"></div>' +
+    '<div class="chart-wrap" id="chart-wrap"><div class="chart-status">正在加载K线…</div></div>' +
+    '</div></td></tr>';
+}
+
+function visibleRows() {
+  let rows = INDICES.map((i) => state.rows.get(i.symbol));
   if (state.region !== '全部') rows = rows.filter((r) => r.region === state.region);
   if (state.sort !== 0) {
-    rows.sort((a, b) => {
+    rows = rows.slice().sort((a, b) => {
       const av = a.ok ? a.changePct : -Infinity;
       const bv = b.ok ? b.changePct : -Infinity;
       return state.sort === -1 ? bv - av : av - bv;
     });
   }
-  if (!rows.length) {
-    tbody.innerHTML = '<tr class="state-row"><td colspan="7">该区域暂无数据</td></tr>';
-    return;
+  return rows;
+}
+
+function renderTable() {
+  const rows = visibleRows();
+  $('tbody').innerHTML = rows.map((r) =>
+    rowHtml(r) + (state.expanded === r.symbol ? detailHtml(r) : '')).join('');
+  if (state.expanded && rows.some((r) => r.symbol === state.expanded)) {
+    loadChart(state.expanded, state.chartKind, false);
   }
-  tbody.innerHTML = rows.map((r) => {
-    if (!r.ok) {
-      return '<tr><td class="name"><span class="idx">' + r.name + '</span></td>' +
-        '<td class="region">' + r.country + '<span class="rg">' + r.region + '</span></td>' +
-        '<td class="err" colspan="5" title="' + String(r.error || '').replace(/"/g, '&quot;') + '">数据暂不可用</td></tr>';
+}
+
+// In-place cell update on each poll: keeps the expanded chart, hover
+// state and scroll position intact, and flashes changed prices.
+function updateCells() {
+  for (const tr of document.querySelectorAll('tr.data-row')) {
+    const r = state.rows.get(tr.dataset.symbol);
+    if (!r) continue;
+    const dir = r.ok ? dirOf(r.changePct) : 'flat';
+    const priceCell = tr.querySelector('[data-cell="price"]');
+    const prev = state.lastPrice.get(r.symbol);
+    priceCell.textContent = r.ok ? fmtNum.format(r.price) : '—';
+    if (r.ok && Number.isFinite(prev) && prev !== r.price) {
+      priceCell.classList.remove('flash-up', 'flash-down');
+      void priceCell.offsetWidth; // restart animation
+      priceCell.classList.add(r.price > prev ? 'flash-up' : 'flash-down');
     }
-    const dir = dirOf(r.changePct);
-    return '<tr>' +
-      '<td class="name"><span class="idx">' + r.name + '</span>' +
-        '<span class="sym">' + (r.symbolUsed || '') + (r.sourceUsed ? ' · ' + r.sourceUsed : '') + '</span></td>' +
-      '<td class="region">' + r.country + '<span class="rg">' + r.region + '</span></td>' +
-      '<td class="num price">' + fmtNum.format(r.price) + '</td>' +
-      '<td class="num change ' + dir + '">' + signed(r.change, 2) + '</td>' +
-      '<td><span class="pill ' + dir + '">' + arrowOf(r.changePct) + ' ' + signed(r.changePct, 2) + '%</span></td>' +
-      '<td class="spark">' + sparkSvg(r.spark, dir) + '</td>' +
-      '<td class="date">' + r.date + '</td></tr>';
-  }).join('');
+    if (r.ok) state.lastPrice.set(r.symbol, r.price);
+    const changeCell = tr.querySelector('[data-cell="change"]');
+    changeCell.textContent = r.ok ? signed(r.change, 2) : '—';
+    changeCell.className = 'num change ' + dir;
+    tr.querySelector('[data-cell="pct"]').innerHTML =
+      '<span class="pill ' + dir + '">' +
+      (r.ok ? arrowOf(r.changePct) + ' ' + signed(r.changePct, 2) + '%' : '—') + '</span>';
+    const spark = (r.sparkIntraday && r.sparkIntraday.length >= 2) ? r.sparkIntraday : r.spark30;
+    tr.querySelector('[data-cell="spark"]').innerHTML = sparkSvg(spark, dir);
+    tr.querySelector('[data-cell="state"]').innerHTML = stateBadge(r);
+  }
+  // Refresh the expanded panel's meta line too.
+  if (state.expanded) {
+    const metaEl = $('detail-meta');
+    const r = state.rows.get(state.expanded);
+    if (metaEl && r) {
+      const tmp = document.createElement('tbody');
+      tmp.innerHTML = detailHtml(r);
+      metaEl.innerHTML = tmp.querySelector('#detail-meta').innerHTML;
+    }
+  }
 }
 
 function renderSummary() {
-  const ok = state.data.indices.filter((r) => r.ok);
+  const ok = [...state.rows.values()].filter((r) => r.ok);
   const up = ok.filter((r) => r.changePct > 0).length;
   const down = ok.filter((r) => r.changePct < 0).length;
   $('sum-up').innerHTML = up + ' <small>/ ' + ok.length + ' 个指数</small>';
@@ -298,43 +537,404 @@ function renderSummary() {
   } else {
     $('sum-avg').textContent = '—';
   }
-  const t = new Date(state.data.updatedAt);
-  $('sum-time').textContent = isNaN(t) ? '—' :
-    t.toLocaleString('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false });
+  $('sum-time').textContent = state.lastOkAt ? fmtClock(state.lastOkAt) : '—';
 }
 
-async function load(force) {
-  const btn = $('refresh-btn');
-  btn.disabled = true;
-  btn.textContent = '刷新中…';
-  try {
-    const res = await fetch('/api/markets' + (force ? '?refresh=1' : ''));
-    const data = await res.json();
-    state.data = data;
-    const banner = $('banner');
-    if (!data.ok) {
-      banner.textContent = data.error || '行情获取失败，请稍后重试。';
-      banner.classList.add('show');
-    } else if (data.okCount < data.count) {
-      banner.textContent = '部分指数数据暂不可用（' + data.okCount + '/' + data.count + ' 已更新），其余显示为「数据暂不可用」。';
-      banner.classList.add('show');
-    } else {
-      banner.classList.remove('show');
+/* ---------------- data merging ---------------- */
+
+function mergeQuotes(payload) {
+  for (const q of payload.quotes || []) {
+    const r = state.rows.get(q.symbol);
+    if (!r) continue;
+    if (q.ok) {
+      Object.assign(r, {
+        ok: true, price: q.price, prevClose: q.prevClose, change: q.change,
+        changePct: q.changePct, dayHigh: q.dayHigh, dayLow: q.dayLow,
+        volume: q.volume, currency: q.currency, marketTime: q.marketTime,
+        marketState: q.marketState, sparkIntraday: q.spark || [],
+      });
+    } else if (!r.ok) {
+      r.marketState = 'unknown';
     }
-    renderSummary();
-    render();
-  } catch (err) {
-    const banner = $('banner');
-    banner.textContent = '无法连接服务器获取行情：' + err.message;
-    banner.classList.add('show');
-    if (!state.data) {
-      $('tbody').innerHTML = '<tr class="state-row"><td colspan="7">加载失败，请点「刷新」重试</td></tr>';
-    }
-  } finally {
-    btn.disabled = false;
-    btn.textContent = '刷新';
   }
 }
+
+function mergeMarkets(payload) {
+  for (const m of payload.indices || []) {
+    const r = state.rows.get(m.symbol);
+    if (!r || !m.ok) continue;
+    r.spark30 = m.spark || [];
+    r.date = m.date;
+    if (!r.ok) { // quotes unavailable: fall back to daily close
+      Object.assign(r, {
+        ok: true, price: m.price, prevClose: m.prevClose, change: m.change,
+        changePct: m.changePct, marketState: 'unknown',
+        marketTime: m.date ? m.date + 'T00:00:00' : null,
+      });
+    }
+  }
+}
+
+/* ---------------- polling ---------------- */
+
+async function pollQuotes() {
+  if (document.hidden) { schedulePoll(2000); return; }
+  try {
+    const payload = await fetchJson('/api/quotes', 6000);
+    mergeQuotes(payload);
+    state.hasData = true;
+    state.lastOkAt = new Date();
+    state.failStreak = 0;
+    updateCells();
+    renderSummary();
+    if (payload.stale && payload.ageMs > 15000) {
+      setBanner('数据可能延迟 · 服务器缓存更新于 ' + fmtClock(new Date(payload.updatedAt)) +
+        '，正在后台重试。', false);
+    } else if (payload.okCount < payload.count) {
+      setBanner('部分指数暂无实时数据（' + payload.okCount + '/' + payload.count + ' 已更新）。', false);
+    } else {
+      setBanner(null);
+    }
+    // Keep an expanded intraday chart fresh (server caches 30s).
+    if (state.expanded && state.chartKind === 'intraday' &&
+        Date.now() - state.lastChartRefreshAt > 30000) {
+      state.lastChartRefreshAt = Date.now();
+      loadChart(state.expanded, 'intraday', true);
+    }
+    schedulePoll(2000);
+  } catch (err) {
+    state.failStreak += 1;
+    if (state.hasData) {
+      setBanner('数据可能延迟 · 更新于 ' +
+        (state.lastOkAt ? fmtClock(state.lastOkAt) : '—') +
+        '（' + err.message + '，自动重试中）', false);
+      schedulePoll(Math.min(2000 * 2 ** state.failStreak, 30000));
+    } else if (Date.now() < state.wakeDeadline) {
+      // Free container waking from sleep can take ~1-2 min: keep retrying
+      // with growing intervals instead of surfacing Failed to fetch.
+      setBanner('服务器唤醒中，正在重试…（免费容器闲置后首次访问需要一点时间）', false);
+      schedulePoll(Math.min(2000 + state.failStreak * 1500, 10000));
+    } else {
+      setBanner('无法连接服务器获取行情：' + err.message, true);
+      schedulePoll(30000);
+    }
+  }
+}
+
+function schedulePoll(delay) {
+  clearTimeout(state.pollTimer);
+  state.pollTimer = setTimeout(pollQuotes, delay);
+}
+
+async function loadMarkets(force) {
+  try {
+    const payload = await fetchWithRetry('/api/markets' + (force ? '?refresh=1' : ''), 10000, 2);
+    mergeMarkets(payload);
+    if (!state.hasData && payload.okCount > 0) {
+      state.hasData = true;
+      state.lastOkAt = new Date(payload.updatedAt);
+    }
+    updateCells();
+    renderSummary();
+  } catch (_) {
+    // Quotes are the primary source; daily fallback failing is not fatal.
+  }
+}
+
+async function loadInitial() {
+  renderTable();
+  const [quotes, markets] = await Promise.allSettled([
+    fetchWithRetry('/api/quotes', 10000, 3),
+    fetchWithRetry('/api/markets', 10000, 2),
+  ]);
+  if (markets.status === 'fulfilled') mergeMarkets(markets.value);
+  if (quotes.status === 'fulfilled') {
+    mergeQuotes(quotes.value);
+    state.hasData = true;
+    state.lastOkAt = new Date();
+    if (quotes.value.okCount < quotes.value.count) {
+      setBanner('部分指数暂无实时数据（' + quotes.value.okCount + '/' +
+        quotes.value.count + ' 已更新）。', false);
+    }
+  } else if (markets.status === 'fulfilled' && markets.value.okCount > 0) {
+    state.hasData = true;
+    state.lastOkAt = new Date(markets.value.updatedAt);
+    setBanner('服务器唤醒中，先显示日线收盘数据，实时行情正在重试…', false);
+  } else if (Date.now() < state.wakeDeadline) {
+    setBanner('服务器唤醒中，正在重试…（免费容器闲置后首次访问需要一点时间）', false);
+  } else {
+    setBanner('无法连接服务器获取行情：' +
+      (quotes.reason ? quotes.reason.message : '未知错误'), true);
+  }
+  renderTable();
+  renderSummary();
+  schedulePoll(2000);
+  setInterval(() => { if (!document.hidden) loadMarkets(false); }, 10 * 60 * 1000);
+}
+
+/* ---------------- K线 chart (pure SVG) ---------------- */
+
+const MA_DEFS = [
+  { n: 5, color: '#9a3b26' },
+  { n: 10, color: '#8a6d3b' },
+  { n: 20, color: '#5c6b73' },
+];
+
+function movingAverage(points, n) {
+  const out = new Array(points.length).fill(null);
+  let sum = 0;
+  for (let i = 0; i < points.length; i++) {
+    sum += points[i].close;
+    if (i >= n) sum -= points[i - n].close;
+    if (i >= n - 1) out[i] = sum / n;
+  }
+  return out;
+}
+
+function fmtExchangeTime(tSec, gmtoffset, kind) {
+  const d = new Date((tSec + (gmtoffset || 0)) * 1000);
+  const p = (n) => String(n).padStart(2, '0');
+  if (kind === 'intraday') return p(d.getUTCHours()) + ':' + p(d.getUTCMinutes());
+  return d.getUTCFullYear() + '-' + p(d.getUTCMonth() + 1) + '-' + p(d.getUTCDate());
+}
+
+async function loadChart(symbol, kind, force) {
+  const wrap = $('chart-wrap');
+  if (!wrap) return;
+  const key = symbol + '|' + kind;
+  const cached = state.chartCache.get(key);
+  const clientTtl = kind === 'intraday' ? 25000 : 5 * 60 * 1000;
+  if (!force && cached && Date.now() - cached.at < clientTtl) {
+    drawChart(wrap, cached.payload, kind);
+    return;
+  }
+  if (!cached) wrap.innerHTML = '<div class="chart-status">正在加载K线…</div>';
+  try {
+    const payload = await fetchWithRetry(
+      '/api/chart?symbol=' + encodeURIComponent(symbol) + '&kind=' + kind, 10000, 2);
+    state.chartCache.set(key, { at: Date.now(), payload });
+    if (state.expanded === symbol && state.chartKind === kind && $('chart-wrap')) {
+      drawChart($('chart-wrap'), payload, kind);
+    }
+  } catch (err) {
+    if (state.expanded === symbol && state.chartKind === kind && $('chart-wrap')) {
+      $('chart-wrap').innerHTML = '<div class="chart-status">K线加载失败：' + esc(err.message) +
+        '<button id="chart-retry">重试</button></div>';
+      const btn = $('chart-retry');
+      if (btn) btn.addEventListener('click', () => loadChart(symbol, kind, true));
+    }
+  }
+}
+
+function drawChart(wrap, payload, kind) {
+  const all = payload.points || [];
+  if (all.length < 2) {
+    wrap.innerHTML = '<div class="chart-status">该指数暂无K线数据</div>';
+    $('chart-legend').innerHTML = '';
+    return;
+  }
+  const meta = payload.meta || {};
+  const limit = kind === 'daily' ? 120 : kind === 'weekly' ? 104 : all.length;
+  const startIdx = Math.max(0, all.length - limit);
+  const pts = all.slice(startIdx);
+  const mas = kind === 'intraday' ? [] :
+    MA_DEFS.map((d) => ({ ...d, values: movingAverage(all, d.n).slice(startIdx) }));
+
+  const W = 1000, H = 400;
+  const padL = 8, padR = 68, padT = 20;
+  const priceH = 252, volTop = 292, volH = 64, axisY = 378;
+  const plotW = W - padL - padR;
+  const x = (i) => padL + (pts.length === 1 ? plotW / 2 : (i / (pts.length - 1)) * plotW);
+
+  let lo = Infinity, hi = -Infinity;
+  for (const p of pts) { lo = Math.min(lo, p.low); hi = Math.max(hi, p.high); }
+  for (const ma of mas) for (const v of ma.values) {
+    if (v !== null) { lo = Math.min(lo, v); hi = Math.max(hi, v); }
+  }
+  if (kind === 'intraday' && Number.isFinite(meta.prevClose)) {
+    lo = Math.min(lo, meta.prevClose); hi = Math.max(hi, meta.prevClose);
+  }
+  const pad = (hi - lo) * 0.06 || 1;
+  lo -= pad; hi += pad;
+  const y = (v) => padT + (1 - (v - lo) / (hi - lo)) * priceH;
+
+  const maxVol = Math.max(...pts.map((p) => p.volume || 0));
+  const hasVol = maxVol > 0;
+  const up = 'var(--up)', down = 'var(--down)';
+  let svg = '';
+
+  // grid + price labels
+  for (let g = 0; g <= 4; g++) {
+    const v = lo + ((hi - lo) * g) / 4;
+    const yy = y(v);
+    svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + yy + '" y2="' + yy +
+      '" stroke="var(--hairline-2)" stroke-width="1"/>' +
+      '<text x="' + (W - padR + 8) + '" y="' + (yy + 4) + '" font-size="11" fill="var(--ink-3)" ' +
+      'font-family="var(--mono)">' + fmtNum.format(v) + '</text>';
+  }
+  // date labels
+  const tickCount = Math.min(6, pts.length);
+  for (let t = 0; t < tickCount; t++) {
+    const i = Math.round((t / (tickCount - 1 || 1)) * (pts.length - 1));
+    svg += '<text x="' + x(i) + '" y="' + axisY + '" font-size="11" fill="var(--ink-3)" ' +
+      'font-family="var(--mono)" text-anchor="' + (t === 0 ? 'start' : t === tickCount - 1 ? 'end' : 'middle') + '">' +
+      fmtExchangeTime(pts[i].t, meta.gmtoffset, kind) + '</text>';
+  }
+  // volume
+  if (hasVol) {
+    const bw = Math.max(1, (plotW / pts.length) * 0.65);
+    pts.forEach((p, i) => {
+      if (!p.volume) return;
+      const vh = (p.volume / maxVol) * volH;
+      const color = p.close >= p.open ? up : down;
+      svg += '<rect x="' + (x(i) - bw / 2) + '" y="' + (volTop + volH - vh) + '" width="' + bw +
+        '" height="' + vh + '" fill="' + color + '" opacity="0.45"/>';
+    });
+    svg += '<text x="' + padL + '" y="' + (volTop - 6) + '" font-size="10" fill="var(--ink-3)" ' +
+      'font-family="var(--mono)">VOL ' + fmtVol(maxVol) + '</text>';
+  } else {
+    svg += '<text x="' + padL + '" y="' + (volTop + 16) + '" font-size="11" fill="var(--ink-3)" ' +
+      'font-family="var(--mono)">成交量数据不可用</text>';
+  }
+
+  if (kind === 'intraday') {
+    const last = pts[pts.length - 1].close;
+    const lineColor = Number.isFinite(meta.prevClose) && last < meta.prevClose ? down : up;
+    if (Number.isFinite(meta.prevClose)) {
+      const yy = y(meta.prevClose);
+      svg += '<line x1="' + padL + '" x2="' + (W - padR) + '" y1="' + yy + '" y2="' + yy +
+        '" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="5 4"/>' +
+        '<text x="' + (padL + 4) + '" y="' + (yy - 5) + '" font-size="11" fill="var(--ink-3)" ' +
+        'font-family="var(--mono)">昨收 ' + fmtNum.format(meta.prevClose) + '</text>';
+    }
+    // average price line: VWAP when volume exists, else cumulative mean
+    let cumPV = 0, cumV = 0, cumC = 0;
+    const avgPts = pts.map((p, i) => {
+      const typical = (p.high + p.low + p.close) / 3;
+      if (p.volume) { cumPV += typical * p.volume; cumV += p.volume; }
+      cumC += p.close;
+      const avg = cumV > 0 ? cumPV / cumV : cumC / (i + 1);
+      return x(i).toFixed(1) + ',' + y(avg).toFixed(1);
+    }).join(' ');
+    const linePts = pts.map((p, i) => x(i).toFixed(1) + ',' + y(p.close).toFixed(1)).join(' ');
+    svg += '<polygon points="' + padL + ',' + (padT + priceH) + ' ' + linePts + ' ' +
+      (W - padR) + ',' + (padT + priceH) + '" fill="' + lineColor + '" opacity="0.07"/>' +
+      '<polyline points="' + avgPts + '" fill="none" stroke="#8a6d3b" stroke-width="1.2"/>' +
+      '<polyline points="' + linePts + '" fill="none" stroke="' + lineColor + '" stroke-width="1.8" ' +
+      'stroke-linejoin="round"/>';
+    $('chart-legend').innerHTML =
+      '<span><i style="background:' + lineColor + '"></i>分时价</span>' +
+      '<span><i style="background:#8a6d3b"></i>' + (hasVol ? '均价(VWAP)' : '均价') + '</span>' +
+      '<span>昨收虚线 · 时间为交易所当地时间</span>';
+  } else {
+    const bw = Math.max(1.5, (plotW / pts.length) * 0.65);
+    pts.forEach((p, i) => {
+      const color = p.close >= p.open ? up : down;
+      const yO = y(p.open), yC = y(p.close);
+      svg += '<line x1="' + x(i) + '" x2="' + x(i) + '" y1="' + y(p.high) + '" y2="' + y(p.low) +
+        '" stroke="' + color + '" stroke-width="1"/>' +
+        '<rect x="' + (x(i) - bw / 2) + '" y="' + Math.min(yO, yC) + '" width="' + bw +
+        '" height="' + Math.max(1, Math.abs(yC - yO)) + '" fill="' + color + '"/>';
+    });
+    for (const ma of mas) {
+      const linePts = ma.values
+        .map((v, i) => (v === null ? null : x(i).toFixed(1) + ',' + y(v).toFixed(1)))
+        .filter(Boolean).join(' ');
+      if (linePts) {
+        svg += '<polyline points="' + linePts + '" fill="none" stroke="' + ma.color +
+          '" stroke-width="1.3" stroke-linejoin="round"/>';
+      }
+    }
+    $('chart-legend').innerHTML = mas.map((ma) =>
+      '<span><i style="background:' + ma.color + '"></i>MA' + ma.n + '</span>').join('') +
+      '<span>' + (kind === 'daily' ? '近 ' + pts.length + ' 个交易日' : '近 ' + pts.length + ' 周') + '</span>';
+  }
+
+  // highest / lowest annotations
+  let hiI = 0, loI = 0;
+  pts.forEach((p, i) => {
+    if (p.high > pts[hiI].high) hiI = i;
+    if (p.low < pts[loI].low) loI = i;
+  });
+  const anchor = (i) => (i < pts.length * 0.15 ? 'start' : i > pts.length * 0.85 ? 'end' : 'middle');
+  svg += '<text x="' + x(hiI) + '" y="' + (y(pts[hiI].high) - 6) + '" font-size="11" fill="var(--up)" ' +
+    'font-family="var(--mono)" text-anchor="' + anchor(hiI) + '">高 ' + fmtNum.format(pts[hiI].high) + '</text>' +
+    '<text x="' + x(loI) + '" y="' + (y(pts[loI].low) + 16) + '" font-size="11" fill="var(--down)" ' +
+    'font-family="var(--mono)" text-anchor="' + anchor(loI) + '">低 ' + fmtNum.format(pts[loI].low) + '</text>';
+
+  svg += '<g id="crosshair" style="display:none">' +
+    '<line id="ch-v" y1="' + padT + '" y2="' + (volTop + volH) + '" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="3 3"/>' +
+    '<line id="ch-h" x1="' + padL + '" x2="' + (W - padR) + '" stroke="var(--ink-3)" stroke-width="1" stroke-dasharray="3 3"/>' +
+    '<circle id="ch-dot" r="3.5" fill="var(--paper-2)" stroke="var(--accent)" stroke-width="1.5"/></g>' +
+    '<rect id="chart-overlay" x="0" y="0" width="' + W + '" height="' + H + '" fill="transparent"/>';
+
+  wrap.innerHTML = '<svg viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="K线图">' + svg +
+    '</svg><div class="tooltip" id="chart-tooltip"></div>';
+
+  const overlay = wrap.querySelector('#chart-overlay');
+  const cross = wrap.querySelector('#crosshair');
+  const tooltip = wrap.querySelector('#chart-tooltip');
+  const svgEl = wrap.querySelector('svg');
+
+  function onMove(evt) {
+    const rect = svgEl.getBoundingClientRect();
+    const px = ((evt.clientX - rect.left) / rect.width) * W;
+    let i = Math.round(((px - padL) / plotW) * (pts.length - 1));
+    i = Math.max(0, Math.min(pts.length - 1, i));
+    const p = pts[i];
+    cross.style.display = '';
+    const vLine = wrap.querySelector('#ch-v');
+    const hLine = wrap.querySelector('#ch-h');
+    const dot = wrap.querySelector('#ch-dot');
+    vLine.setAttribute('x1', x(i)); vLine.setAttribute('x2', x(i));
+    hLine.setAttribute('y1', y(p.close)); hLine.setAttribute('y2', y(p.close));
+    dot.setAttribute('cx', x(i)); dot.setAttribute('cy', y(p.close));
+
+    const base = kind === 'intraday'
+      ? meta.prevClose
+      : (i > 0 ? pts[i - 1].close : (startIdx > 0 ? all[startIdx - 1].close : p.open));
+    const pct = base ? ((p.close - base) / base) * 100 : null;
+    const dir = pct === null ? 'flat' : dirOf(pct);
+    tooltip.innerHTML =
+      '<b>' + fmtExchangeTime(p.t, meta.gmtoffset, kind) + '</b><br>' +
+      '开 <b>' + fmtNum.format(p.open) + '</b> 高 <b>' + fmtNum.format(p.high) + '</b><br>' +
+      '低 <b>' + fmtNum.format(p.low) + '</b> 收 <b>' + fmtNum.format(p.close) + '</b><br>' +
+      '涨跌 <span class="' + dir + '">' + (pct === null ? '—' : signed(pct, 2) + '%') + '</span>' +
+      ' · 量 <b>' + fmtVol(p.volume) + '</b>';
+    tooltip.style.display = 'block';
+    const wrapRect = wrap.getBoundingClientRect();
+    const leftPx = evt.clientX - wrapRect.left;
+    tooltip.style.left = (leftPx > wrapRect.width * 0.62
+      ? leftPx - tooltip.offsetWidth - 16 : leftPx + 16) + 'px';
+    tooltip.style.top = Math.max(0, evt.clientY - wrapRect.top - 20) + 'px';
+  }
+  overlay.addEventListener('pointermove', onMove);
+  overlay.addEventListener('pointerdown', onMove);
+  overlay.addEventListener('pointerleave', () => {
+    cross.style.display = 'none';
+    tooltip.style.display = 'none';
+  });
+}
+
+/* ---------------- controls ---------------- */
+
+$('tbody').addEventListener('click', (e) => {
+  const tabBtn = e.target.closest('#chart-tabs button[data-kind]');
+  if (tabBtn) {
+    state.chartKind = tabBtn.dataset.kind;
+    document.querySelectorAll('#chart-tabs button').forEach((b) =>
+      b.classList.toggle('active', b === tabBtn));
+    loadChart(state.expanded, state.chartKind, false);
+    return;
+  }
+  const tr = e.target.closest('tr.data-row');
+  if (!tr) return;
+  const symbol = tr.dataset.symbol;
+  state.expanded = state.expanded === symbol ? null : symbol;
+  state.chartKind = 'intraday';
+  state.lastChartRefreshAt = Date.now();
+  renderTable();
+});
 
 $('filters').addEventListener('click', (e) => {
   const btn = e.target.closest('button[data-region]');
@@ -342,22 +942,34 @@ $('filters').addEventListener('click', (e) => {
   state.region = btn.dataset.region;
   document.querySelectorAll('#filters button').forEach((b) =>
     b.classList.toggle('active', b === btn));
-  render();
+  renderTable();
 });
 
 function cycleSort() {
   state.sort = state.sort === 0 ? -1 : state.sort === -1 ? 1 : 0;
-  const label = state.sort === -1 ? '涨跌幅降序 ↓' : state.sort === 1 ? '涨跌幅升序 ↑' : '涨跌幅排序 ↕';
-  $('sort-btn').textContent = label;
+  $('sort-btn').textContent =
+    state.sort === -1 ? '涨跌幅降序 ↓' : state.sort === 1 ? '涨跌幅升序 ↑' : '涨跌幅排序 ↕';
   $('th-pct').textContent = '涨跌幅 % ' + (state.sort === -1 ? '↓' : state.sort === 1 ? '↑' : '↕');
-  render();
+  renderTable();
 }
 $('sort-btn').addEventListener('click', cycleSort);
 $('th-pct').addEventListener('click', cycleSort);
-$('refresh-btn').addEventListener('click', () => load(true));
+$('refresh-btn').addEventListener('click', () => {
+  schedulePoll(0);
+  loadMarkets(true);
+  setTimeout(() => loadMarkets(false), 5000);
+});
+$('banner-retry').addEventListener('click', () => {
+  state.wakeDeadline = Date.now() + 90 * 1000; // fresh wake-up window
+  state.failStreak = 0;
+  setBanner('服务器唤醒中，正在重试…', false);
+  schedulePoll(0);
+});
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) schedulePoll(0);
+});
 
-load(false);
-setInterval(() => load(false), 60 * 1000);
+loadInitial();
 </script>
 </body>
 </html>

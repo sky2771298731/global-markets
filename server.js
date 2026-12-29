@@ -1,27 +1,42 @@
 'use strict';
 /*
  * 全球股市涨跌幅 — zero-dependency Node server for DeployVera.
- * Data: Stooq free daily CSV (https://stooq.com/q/d/l/?s=SYMBOL&i=d).
- * Change % is computed from the last two daily closes. No API key needed.
- * If Stooq is unreachable the API returns ok:false with the error —
- * it never fabricates numbers.
+ *
+ * Data (Yahoo Finance, keyless):
+ *   /api/quotes  spark batch endpoint, one request for all 15 indices,
+ *                near-real-time price vs previous close. Server cache ~3s,
+ *                background refresh while the page is being viewed.
+ *   /api/markets daily closes (price/change/30d sparkline), cache ~10min.
+ *   /api/chart   OHLCV for intraday / daily / weekly candles, whitelisted
+ *                symbols only, cache 30s (intraday) / 10min (daily, weekly).
+ *
+ * Robustness: every endpoint is stale-while-revalidate — a cached payload
+ * is returned immediately (even when stale) while one background refresh
+ * runs; a cold cache waits only up to a bounded limit and then returns a
+ * clear error JSON instead of hanging. Upstream failures back off so a
+ * sick Yahoo is never hammered. Numbers are never fabricated: failures
+ * are reported as ok:false with the error.
  */
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
 const PORT = process.env.PORT || 3000;
-const CACHE_MS = 5 * 60 * 1000;      // successful payloads cached ~5 min
-const FAIL_CACHE_MS = 60 * 1000;     // all-failed payloads retry sooner
-const MIN_REFRESH_MS = 30 * 1000;    // manual refresh cannot bypass more often
-const FETCH_TIMEOUT_MS = 9000;
-const CONCURRENCY = 5;
+const UA = 'Mozilla/5.0 (compatible; global-markets/1.1)';
 
-// symbols: tried in order until one returns usable daily CSV.
-// Stooq has no cash-index symbol for FTSE 100 / EURO STOXX 50 / ASX 200,
-// so those fall back to the closest Stooq series (^UKLC UK large-cap,
-// FX.C EURO STOXX 50 cash, ^AOR All Ordinaries). The API reports the
-// symbol actually used in `symbolUsed` so nothing is mislabelled silently.
+const QUOTES_TTL_MS = 3000;          // spark cache; frontend polls every 2s
+const QUOTES_WAIT_MS = 8000;         // cold-cache wait limit
+const MARKETS_TTL_MS = 10 * 60 * 1000;
+const MARKETS_WAIT_MS = 10000;
+const MARKETS_MIN_REFRESH_MS = 30 * 1000;
+const CHART_TTL_MS = { intraday: 30 * 1000, daily: 10 * 60 * 1000, weekly: 10 * 60 * 1000 };
+const CHART_WAIT_MS = 8000;
+const UPSTREAM_TIMEOUT_MS = 6000;    // per Yahoo request
+const ACTIVE_WINDOW_MS = 90 * 1000;  // background quotes refresh only while viewed
+
+// yahoo: symbol used for spark/chart. symbols: Stooq fallbacks, only tried
+// when STOOQ_APIKEY is set (Stooq CSV is key-gated since 2026 and was the
+// slow path: 15 indices x sequential 403s before reaching Yahoo).
 const INDICES = [
   { name: '标普500',     country: '美国',     region: '美洲', symbols: ['^SPX', '^USLC'], yahoo: '^GSPC' },
   { name: '道琼斯工业',   country: '美国',     region: '美洲', symbols: ['^DJI', '^USBC'], yahoo: '^DJI' },
@@ -39,6 +54,221 @@ const INDICES = [
   { name: '印度Sensex',   country: '印度',     region: '亚太', symbols: ['^SNX'], yahoo: '^BSESN' },
   { name: '澳洲ASX200',   country: '澳大利亚', region: '亚太', symbols: ['^AXJO', '^AOR'], yahoo: '^AXJO' },
 ];
+const INDEX_BY_SYMBOL = new Map(INDICES.map((i) => [i.yahoo, i]));
+
+/* ---------------- stale-while-revalidate cache ----------------
+ * fetchFn() -> payload object (may be ok:false) or throws.
+ * get(waitMs):
+ *   - cached ok payload: return immediately; if stale, kick one
+ *     background refresh (single-flight, failure backoff).
+ *   - no cache, or cached failure past its short TTL: wait for the
+ *     refresh up to waitMs, then return whatever we have (stale failure
+ *     payload) or null on cold timeout/failure.
+ * Returned payload is a shallow copy with cached/stale/ageMs attached.
+ */
+function makeSwrCache({ ttlMs, failTtlMs = 30000, backoffBaseMs = 5000, backoffMaxMs = 60000, fetchFn }) {
+  let entry = null;        // { at, payload }
+  let inflight = null;     // Promise<payload|null>, single-flight
+  let failures = 0;
+  let nextRetryAt = 0;
+
+  function refresh() {
+    if (inflight) return inflight;
+    if (Date.now() < nextRetryAt) return Promise.resolve(entry ? entry.payload : null);
+    inflight = (async () => {
+      try {
+        const payload = await fetchFn();
+        if (payload && payload.ok) {
+          entry = { at: Date.now(), payload };
+          failures = 0;
+          nextRetryAt = 0;
+        } else if (payload) {
+          // Upstream answered but with no usable data. Keep a good stale
+          // payload if we have one; otherwise cache the failure briefly.
+          if (!entry || !entry.payload.ok) entry = { at: Date.now(), payload };
+          failures += 1;
+          nextRetryAt = Date.now() + Math.min(backoffBaseMs * 2 ** (failures - 1), backoffMaxMs);
+        }
+        return entry ? entry.payload : payload;
+      } catch (err) {
+        failures += 1;
+        nextRetryAt = Date.now() + Math.min(backoffBaseMs * 2 ** (failures - 1), backoffMaxMs);
+        if (!entry) {
+          entry = {
+            at: Date.now(),
+            payload: { ok: false, error: String((err && err.message) || err), updatedAt: new Date().toISOString() },
+          };
+        }
+        return entry.payload;
+      } finally {
+        inflight = null;
+      }
+    })();
+    return inflight;
+  }
+
+  function decorate(payload, cached) {
+    if (!payload) return null;
+    const ageMs = entry ? Date.now() - entry.at : 0;
+    const ttl = payload.ok ? ttlMs : failTtlMs;
+    return { ...payload, cached, stale: ageMs >= ttl, ageMs };
+  }
+
+  async function get(waitMs) {
+    const now = Date.now();
+    if (entry && entry.payload.ok) {
+      if (now - entry.at >= ttlMs) refresh(); // background, do not await
+      return decorate(entry.payload, true);
+    }
+    const failFresh = entry && now - entry.at < failTtlMs;
+    if (failFresh) return decorate(entry.payload, true);
+    // Cold or stale-failure: bounded wait for a refresh.
+    const pending = refresh();
+    let timer;
+    const waited = await Promise.race([
+      pending,
+      new Promise((resolve) => { timer = setTimeout(() => resolve(undefined), waitMs); }),
+    ]);
+    clearTimeout(timer);
+    if (waited !== undefined) return decorate(waited, false);
+    return entry ? decorate(entry.payload, true) : null; // timed out cold
+  }
+
+  return {
+    get,
+    refresh,
+    peek: () => (entry ? decorate(entry.payload, true) : null),
+    ageMs: () => (entry ? Date.now() - entry.at : Infinity),
+  };
+}
+
+/* ---------------- upstream helpers ---------------- */
+
+function yahooBases() {
+  if (process.env.YAHOO_BASE) return [process.env.YAHOO_BASE.replace(/\/$/, '')];
+  return ['https://query1.finance.yahoo.com', 'https://query2.finance.yahoo.com'];
+}
+
+async function fetchJson(url, timeoutMs = UPSTREAM_TIMEOUT_MS) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  try {
+    const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': UA } });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.json();
+  } catch (err) {
+    if (err.name === 'AbortError') throw new Error('timeout');
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Try query1, then query2. pathAndQuery starts with '/'.
+async function yahooJson(pathAndQuery) {
+  const errors = [];
+  for (const base of yahooBases()) {
+    try {
+      return await fetchJson(base + pathAndQuery);
+    } catch (err) {
+      errors.push(`${base.replace('https://', '')}: ${err.message}`);
+    }
+  }
+  throw new Error(errors.join('; '));
+}
+
+function num(v) {
+  return Number.isFinite(v) ? v : null;
+}
+
+/* ---------------- /api/quotes (spark batch) ---------------- */
+
+// 'trading' inside the regular session window Yahoo reports, 'closed'
+// outside it, 'unknown' when Yahoo gives no session window. Never guessed
+// from price movement.
+function marketStateOf(meta, nowSec) {
+  const regular = meta && meta.currentTradingPeriod && meta.currentTradingPeriod.regular;
+  if (!regular || !Number.isFinite(regular.start) || !Number.isFinite(regular.end)) return 'unknown';
+  return nowSec >= regular.start && nowSec <= regular.end ? 'trading' : 'closed';
+}
+
+function downsample(values, maxPoints) {
+  const clean = values.filter((v) => Number.isFinite(v) && v > 0);
+  if (clean.length <= maxPoints) return clean;
+  const out = [];
+  const step = (clean.length - 1) / (maxPoints - 1);
+  for (let i = 0; i < maxPoints; i++) out.push(clean[Math.round(i * step)]);
+  return out;
+}
+
+// Parse spark payload into Map<symbol, quote-fields>. Order in the
+// response is not guaranteed, so key by symbol.
+function parseSpark(json, nowSec = Math.floor(Date.now() / 1000)) {
+  const out = new Map();
+  const results = json && json.spark && Array.isArray(json.spark.result) ? json.spark.result : [];
+  for (const item of results) {
+    const resp = item && Array.isArray(item.response) ? item.response[0] : null;
+    const meta = resp && resp.meta;
+    const symbol = (item && item.symbol) || (meta && meta.symbol);
+    if (!symbol || !meta) continue;
+    const price = num(meta.regularMarketPrice);
+    if (price === null || price <= 0) continue;
+    const prevClose = num(meta.previousClose) ?? num(meta.chartPreviousClose);
+    const change = prevClose !== null ? price - prevClose : null;
+    const changePct = prevClose
+      ? (change / prevClose) * 100
+      : num(meta.regularMarketChangePercent);
+    const closes = resp.indicators && resp.indicators.quote &&
+      resp.indicators.quote[0] && resp.indicators.quote[0].close;
+    out.set(symbol, {
+      symbol,
+      price,
+      prevClose,
+      change,
+      changePct,
+      dayHigh: num(meta.regularMarketDayHigh),
+      dayLow: num(meta.regularMarketDayLow),
+      volume: num(meta.regularMarketVolume),
+      currency: meta.currency || null,
+      marketTime: Number.isFinite(meta.regularMarketTime)
+        ? new Date(meta.regularMarketTime * 1000).toISOString() : null,
+      marketState: marketStateOf(meta, nowSec),
+      spark: Array.isArray(closes) ? downsample(closes, 60) : [],
+    });
+  }
+  return out;
+}
+
+async function fetchQuotes() {
+  const symbols = INDICES.map((i) => encodeURIComponent(i.yahoo)).join(',');
+  const json = await yahooJson(`/v7/finance/spark?symbols=${symbols}&range=1d&interval=1m`);
+  const bySymbol = parseSpark(json);
+  const quotes = INDICES.map((index) => {
+    const q = bySymbol.get(index.yahoo);
+    if (!q) {
+      return {
+        name: index.name, country: index.country, region: index.region,
+        symbol: index.yahoo, ok: false, price: null, prevClose: null,
+        change: null, changePct: null, dayHigh: null, dayLow: null,
+        volume: null, currency: null, marketTime: null,
+        marketState: 'unknown', spark: [], error: 'Yahoo spark 未返回该指数',
+      };
+    }
+    return { name: index.name, country: index.country, region: index.region, ok: true, error: null, ...q };
+  });
+  const okCount = quotes.filter((q) => q.ok).length;
+  return {
+    ok: okCount > 0,
+    source: 'Yahoo Finance 近实时价（免费源，通常延迟数秒到十几秒，非交易所直连）',
+    updatedAt: new Date().toISOString(),
+    count: quotes.length,
+    okCount,
+    error: okCount === 0 ? '无法从 Yahoo Finance 获取实时行情，未显示任何编造数据。' : null,
+    quotes,
+  };
+}
+
+/* ---------------- /api/markets (daily closes, compat) ---------------- */
 
 function stooqBase() {
   return (process.env.STOOQ_BASE || 'https://stooq.com').replace(/\/$/, '');
@@ -50,7 +280,6 @@ function yyyymmdd(d) {
 }
 
 // Parse Stooq daily CSV: Date,Open,High,Low,Close,Volume
-// Returns [{date, close}] ascending, valid rows only.
 function parseDailyCsv(text) {
   if (!text || typeof text !== 'string') return [];
   const lines = text.trim().split(/\r?\n/);
@@ -58,7 +287,7 @@ function parseDailyCsv(text) {
   const header = lines[0].toLowerCase().split(',').map((s) => s.trim());
   const dateIdx = header.indexOf('date');
   const closeIdx = header.indexOf('close');
-  if (dateIdx === -1 || closeIdx === -1) return []; // e.g. "No data" / error page
+  if (dateIdx === -1 || closeIdx === -1) return [];
   const rows = [];
   for (let i = 1; i < lines.length; i++) {
     const cols = lines[i].split(',');
@@ -72,7 +301,7 @@ function parseDailyCsv(text) {
   return rows;
 }
 
-// From parsed rows compute last price / change / change % / sparkline.
+// From parsed daily rows compute last price / change / change % / sparkline.
 function computeQuote(rows) {
   if (!rows || rows.length < 2) return null;
   const last = rows[rows.length - 1];
@@ -88,30 +317,7 @@ function computeQuote(rows) {
   };
 }
 
-async function fetchSymbolCsv(symbol) {
-  const now = new Date();
-  const from = new Date(now.getTime() - 70 * 24 * 3600 * 1000);
-  const to = new Date(now.getTime() + 24 * 3600 * 1000);
-  let url = `${stooqBase()}/q/d/l/?s=${encodeURIComponent(symbol.toLowerCase())}` +
-    `&d1=${yyyymmdd(from)}&d2=${yyyymmdd(to)}&i=d`;
-  // Stooq gated CSV downloads behind a free apikey in 2026; optional env.
-  if (process.env.STOOQ_APIKEY) url += `&apikey=${encodeURIComponent(process.env.STOOQ_APIKEY)}`;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      signal: ctrl.signal,
-      headers: { 'User-Agent': 'global-markets/1.0 (+DeployVera)' },
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.text();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-// Yahoo Finance chart API (keyless fallback; Stooq CSV now needs a free
-// apikey and its free history ends 2027-01-01). Returns rows like Stooq's.
+// Yahoo chart daily closes -> [{date, close}] (exchange-local date).
 function parseYahooChart(json) {
   const result = json && json.chart && json.chart.result && json.chart.result[0];
   if (!result || !Array.isArray(result.timestamp)) return [];
@@ -130,62 +336,66 @@ function parseYahooChart(json) {
   return rows;
 }
 
-async function fetchYahooQuote(symbol) {
-  const base = (process.env.YAHOO_BASE || 'https://query1.finance.yahoo.com').replace(/\/$/, '');
-  const url = `${base}/v8/finance/chart/${encodeURIComponent(symbol)}?range=3mo&interval=1d`;
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
-  try {
-    const res = await fetch(url, {
-      signal: ctrl.signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; global-markets/1.0)' },
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return computeQuote(parseYahooChart(await res.json()));
-  } finally {
-    clearTimeout(timer);
+async function fetchStooqQuote(index) {
+  const now = new Date();
+  const from = new Date(now.getTime() - 70 * 24 * 3600 * 1000);
+  const to = new Date(now.getTime() + 24 * 3600 * 1000);
+  for (const symbol of index.symbols) {
+    const url = `${stooqBase()}/q/d/l/?s=${encodeURIComponent(symbol.toLowerCase())}` +
+      `&d1=${yyyymmdd(from)}&d2=${yyyymmdd(to)}&i=d` +
+      `&apikey=${encodeURIComponent(process.env.STOOQ_APIKEY)}`;
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), UPSTREAM_TIMEOUT_MS);
+    try {
+      const res = await fetch(url, { signal: ctrl.signal, headers: { 'User-Agent': UA } });
+      if (!res.ok) continue;
+      const quote = computeQuote(parseDailyCsv(await res.text()));
+      if (quote) return { symbolUsed: symbol, sourceUsed: 'Stooq', ...quote };
+    } catch (_) {
+      // try next symbol
+    } finally {
+      clearTimeout(timer);
+    }
   }
+  return null;
 }
 
 async function fetchIndex(index) {
   const errors = [];
-  for (const symbol of index.symbols) {
-    try {
-      const quote = computeQuote(parseDailyCsv(await fetchSymbolCsv(symbol)));
-      if (quote) {
-        return {
-          name: index.name, country: index.country, region: index.region,
-          symbolUsed: symbol, sourceUsed: 'Stooq', ok: true, ...quote,
-        };
-      }
-      errors.push(`Stooq ${symbol}: no usable data`);
-    } catch (err) {
-      errors.push(`Stooq ${symbol}: ${err.name === 'AbortError' ? 'timeout' : err.message}`);
+  try {
+    const json = await yahooJson(
+      `/v8/finance/chart/${encodeURIComponent(index.yahoo)}?range=3mo&interval=1d`);
+    const quote = computeQuote(parseYahooChart(json));
+    if (quote) {
+      return {
+        name: index.name, country: index.country, region: index.region,
+        symbol: index.yahoo, symbolUsed: index.yahoo,
+        sourceUsed: 'Yahoo Finance', ok: true, error: null, ...quote,
+      };
     }
+    errors.push(`Yahoo ${index.yahoo}: no usable data`);
+  } catch (err) {
+    errors.push(`Yahoo ${index.yahoo}: ${err.message}`);
   }
-  if (index.yahoo) {
-    try {
-      const quote = await fetchYahooQuote(index.yahoo);
-      if (quote) {
-        return {
-          name: index.name, country: index.country, region: index.region,
-          symbolUsed: index.yahoo, sourceUsed: 'Yahoo Finance', ok: true, ...quote,
-        };
-      }
-      errors.push(`Yahoo ${index.yahoo}: no usable data`);
-    } catch (err) {
-      errors.push(`Yahoo ${index.yahoo}: ${err.name === 'AbortError' ? 'timeout' : err.message}`);
+  if (process.env.STOOQ_APIKEY) {
+    const quote = await fetchStooqQuote(index);
+    if (quote) {
+      return {
+        name: index.name, country: index.country, region: index.region,
+        symbol: index.yahoo, ok: true, error: null, ...quote,
+      };
     }
+    errors.push('Stooq: no usable data');
   }
   return {
     name: index.name, country: index.country, region: index.region,
-    symbolUsed: null, sourceUsed: null, ok: false, price: null, prevClose: null,
-    change: null, changePct: null, date: null, spark: [],
-    error: errors.join('; '),
+    symbol: index.yahoo, symbolUsed: null, sourceUsed: null, ok: false,
+    price: null, prevClose: null, change: null, changePct: null,
+    date: null, spark: [], error: errors.join('; '),
   };
 }
 
-async function fetchAll() {
+async function fetchMarkets() {
   const results = new Array(INDICES.length);
   let next = 0;
   async function worker() {
@@ -194,45 +404,131 @@ async function fetchAll() {
       results[i] = await fetchIndex(INDICES[i]);
     }
   }
-  await Promise.all(Array.from({ length: CONCURRENCY }, worker));
+  await Promise.all(Array.from({ length: 5 }, worker));
   const okCount = results.filter((r) => r.ok).length;
   return {
     ok: okCount > 0,
-    source: 'Stooq / Yahoo Finance 日线收盘价（涨跌幅为最近两个交易日收盘对比，每项标注实际数据源）',
+    source: 'Yahoo Finance 日线收盘价（涨跌幅为最近两个交易日收盘对比）',
     updatedAt: new Date().toISOString(),
     count: results.length,
     okCount,
     error: okCount === 0
-      ? '无法从 Stooq / Yahoo Finance 获取行情（网络或数据源异常），未显示任何编造数据。'
+      ? '无法从 Yahoo Finance 获取日线行情，未显示任何编造数据。'
       : null,
     indices: results,
   };
 }
 
-let cache = null;       // { at: ms, payload }
-let inflight = null;    // Promise, de-dupes concurrent refreshes
+/* ---------------- /api/chart (OHLCV candles) ---------------- */
 
-async function getMarkets(forceRefresh) {
-  const now = Date.now();
-  if (cache) {
-    const ttl = cache.payload.ok ? CACHE_MS : FAIL_CACHE_MS;
-    const fresh = now - cache.at < ttl;
-    const refreshAllowed = now - cache.at >= MIN_REFRESH_MS;
-    if (fresh && !(forceRefresh && refreshAllowed)) {
-      return { ...cache.payload, cached: true };
-    }
+const CHART_KINDS = {
+  intraday: { range: '1d', interval: '1m' },
+  daily: { range: '6mo', interval: '1d' },
+  weekly: { range: '2y', interval: '1wk' },
+};
+
+// Yahoo chart payload -> { meta, points:[{t,open,high,low,close,volume}] }
+function parseChartOhlcv(json) {
+  const result = json && json.chart && json.chart.result && json.chart.result[0];
+  if (!result || !Array.isArray(result.timestamp)) return { meta: null, points: [] };
+  const q = (result.indicators && result.indicators.quote && result.indicators.quote[0]) || {};
+  const points = [];
+  for (let i = 0; i < result.timestamp.length; i++) {
+    const close = num(q.close && q.close[i]);
+    if (close === null || close <= 0) continue;
+    points.push({
+      t: result.timestamp[i],
+      open: num(q.open && q.open[i]) ?? close,
+      high: num(q.high && q.high[i]) ?? close,
+      low: num(q.low && q.low[i]) ?? close,
+      close,
+      volume: num(q.volume && q.volume[i]),
+    });
   }
-  if (!inflight) {
-    inflight = fetchAll()
-      .then((payload) => {
-        cache = { at: Date.now(), payload };
-        return payload;
-      })
-      .finally(() => { inflight = null; });
-  }
-  const payload = await inflight;
-  return { ...payload, cached: false };
+  const m = result.meta || {};
+  return {
+    meta: {
+      symbol: m.symbol || null,
+      currency: m.currency || null,
+      gmtoffset: num(m.gmtoffset) ?? 0,
+      timezone: m.exchangeTimezoneName || m.timezone || null,
+      price: num(m.regularMarketPrice),
+      prevClose: num(m.previousClose) ?? num(m.chartPreviousClose),
+      dayHigh: num(m.regularMarketDayHigh),
+      dayLow: num(m.regularMarketDayLow),
+      volume: num(m.regularMarketVolume),
+      marketTime: Number.isFinite(m.regularMarketTime)
+        ? new Date(m.regularMarketTime * 1000).toISOString() : null,
+      marketState: marketStateOf(m, Math.floor(Date.now() / 1000)),
+    },
+    points,
+  };
 }
+
+async function fetchChart(index, kind) {
+  const { range, interval } = CHART_KINDS[kind];
+  const json = await yahooJson(
+    `/v8/finance/chart/${encodeURIComponent(index.yahoo)}?range=${range}&interval=${interval}`);
+  const { meta, points } = parseChartOhlcv(json);
+  if (!points.length) throw new Error(`Yahoo ${index.yahoo} ${kind}: no usable data`);
+  return {
+    ok: true,
+    symbol: index.yahoo,
+    name: index.name,
+    kind,
+    source: 'Yahoo Finance',
+    updatedAt: new Date().toISOString(),
+    meta,
+    points,
+    error: null,
+  };
+}
+
+/* ---------------- caches + background refresh ---------------- */
+
+const quotesCache = makeSwrCache({
+  ttlMs: QUOTES_TTL_MS, failTtlMs: 15000,
+  backoffBaseMs: 5000, backoffMaxMs: 60000, fetchFn: fetchQuotes,
+});
+const marketsCache = makeSwrCache({
+  ttlMs: MARKETS_TTL_MS, failTtlMs: 60000,
+  backoffBaseMs: 30000, backoffMaxMs: 300000, fetchFn: fetchMarkets,
+});
+const chartCaches = new Map(); // `${symbol}|${kind}` -> cache (<=45 entries)
+function chartCacheFor(index, kind) {
+  const key = `${index.yahoo}|${kind}`;
+  if (!chartCaches.has(key)) {
+    chartCaches.set(key, makeSwrCache({
+      ttlMs: CHART_TTL_MS[kind], failTtlMs: 30000,
+      backoffBaseMs: 10000, backoffMaxMs: 120000,
+      fetchFn: () => fetchChart(index, kind),
+    }));
+  }
+  return chartCaches.get(key);
+}
+
+let lastQuotesAccessAt = 0;
+
+// Prewarm + keep-warm. Only started by the real server (not tests).
+function startBackground() {
+  quotesCache.refresh();
+  marketsCache.refresh();
+  const quotesTimer = setInterval(() => {
+    // Only burn upstream requests while someone is actually viewing.
+    if (Date.now() - lastQuotesAccessAt < ACTIVE_WINDOW_MS &&
+        quotesCache.ageMs() >= QUOTES_TTL_MS) {
+      quotesCache.refresh();
+    }
+  }, 1000);
+  const marketsTimer = setInterval(() => {
+    if (marketsCache.ageMs() >= MARKETS_TTL_MS) marketsCache.refresh();
+  }, 60 * 1000);
+  quotesTimer.unref();
+  marketsTimer.unref();
+  return { quotesTimer, marketsTimer };
+}
+
+/* ---------------- HTTP ---------------- */
 
 const INDEX_HTML = () => fs.readFileSync(path.join(__dirname, 'index.html'), 'utf8');
 
@@ -245,6 +541,10 @@ function send(res, status, type, body) {
   res.end(body);
 }
 
+function sendJson(res, status, payload) {
+  send(res, status, 'application/json; charset=utf-8', JSON.stringify(payload));
+}
+
 function createServer() {
   return http.createServer(async (req, res) => {
     try {
@@ -252,19 +552,58 @@ function createServer() {
       if (url.pathname === '/' || url.pathname === '/index.html') {
         send(res, 200, 'text/html; charset=utf-8', INDEX_HTML());
       } else if (url.pathname === '/healthz') {
-        send(res, 200, 'application/json; charset=utf-8',
-          JSON.stringify({ ok: true, service: 'global-markets', time: new Date().toISOString() }));
+        sendJson(res, 200, { ok: true, service: 'global-markets', time: new Date().toISOString() });
+      } else if (url.pathname === '/api/quotes') {
+        lastQuotesAccessAt = Date.now();
+        const payload = await quotesCache.get(QUOTES_WAIT_MS);
+        if (!payload) {
+          sendJson(res, 502, {
+            ok: false, quotes: [], count: INDICES.length, okCount: 0,
+            updatedAt: new Date().toISOString(),
+            error: '行情源响应超时，请稍后重试（服务器正在后台重试）。',
+          });
+        } else {
+          sendJson(res, payload.ok ? 200 : 502, payload);
+        }
       } else if (url.pathname === '/api/markets') {
-        const payload = await getMarkets(url.searchParams.get('refresh') === '1');
-        send(res, payload.ok ? 200 : 502, 'application/json; charset=utf-8',
-          JSON.stringify(payload));
+        if (url.searchParams.get('refresh') === '1' &&
+            marketsCache.ageMs() >= MARKETS_MIN_REFRESH_MS) {
+          marketsCache.refresh(); // background; stale payload returned now
+        }
+        const payload = await marketsCache.get(MARKETS_WAIT_MS);
+        if (!payload) {
+          sendJson(res, 502, {
+            ok: false, indices: [], count: INDICES.length, okCount: 0,
+            updatedAt: new Date().toISOString(),
+            error: '日线行情源响应超时，请稍后重试（服务器正在后台重试）。',
+          });
+        } else {
+          sendJson(res, payload.ok ? 200 : 502, payload);
+        }
+      } else if (url.pathname === '/api/chart') {
+        const symbol = url.searchParams.get('symbol') || '';
+        const kind = url.searchParams.get('kind') || '';
+        const index = INDEX_BY_SYMBOL.get(symbol);
+        if (!index) {
+          sendJson(res, 400, { ok: false, error: 'symbol 不在支持的指数列表内' });
+        } else if (!CHART_KINDS[kind]) {
+          sendJson(res, 400, { ok: false, error: 'kind 必须是 intraday / daily / weekly' });
+        } else {
+          const payload = await chartCacheFor(index, kind).get(CHART_WAIT_MS);
+          if (!payload) {
+            sendJson(res, 502, {
+              ok: false, symbol, kind, points: [],
+              error: 'K线数据源响应超时，请稍后重试。',
+            });
+          } else {
+            sendJson(res, payload.ok ? 200 : 502, payload);
+          }
+        }
       } else {
-        send(res, 404, 'application/json; charset=utf-8',
-          JSON.stringify({ ok: false, error: 'not found' }));
+        sendJson(res, 404, { ok: false, error: 'not found' });
       }
     } catch (err) {
-      send(res, 500, 'application/json; charset=utf-8',
-        JSON.stringify({ ok: false, error: String(err && err.message || err) }));
+      sendJson(res, 500, { ok: false, error: String((err && err.message) || err) });
     }
   });
 }
@@ -272,7 +611,11 @@ function createServer() {
 if (require.main === module) {
   createServer().listen(PORT, '0.0.0.0', () => {
     console.log(`global-markets listening on 0.0.0.0:${PORT}`);
+    startBackground();
   });
 }
 
-module.exports = { INDICES, parseDailyCsv, parseYahooChart, computeQuote, fetchIndex, createServer };
+module.exports = {
+  INDICES, parseDailyCsv, parseYahooChart, computeQuote, fetchIndex,
+  parseSpark, parseChartOhlcv, marketStateOf, makeSwrCache, createServer,
+};
